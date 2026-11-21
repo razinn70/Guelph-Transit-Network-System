@@ -53,6 +53,136 @@ def test_realtime_parse():
     assert abs(rows[0]["lat"] - 43.54) < 1e-4
 
 
+def test_invalid_duration():
+    """D10: single stop trips keep their km but not their hours or speed."""
+    import json
+    import tempfile
+
+    out = tempfile.mkdtemp(prefix="gt_invalid_")
+    subprocess.run([sys.executable, "stages/02_process/scripts/build_route_metrics.py",
+                    "--gtfs", str(FIX), "--out", out], cwd=ROOT, check=True,
+                   capture_output=True)
+    r = pd.read_csv(f"{out}/route_metrics.csv", dtype={"route_id": str}).set_index("route_id")
+    t = pd.read_csv(f"{out}/trip_metrics.csv", dtype={"route_id": str}).set_index("trip_id")
+    assert r.loc["HM", "invalid_duration_trips"] == 1
+    assert r.loc["HZ", "invalid_duration_trips"] == 1
+    assert r.loc["99", "invalid_duration_trips"] == 0
+    # HM: km from both trips, hours and speed from the valid trip only (same as a route 99 trip).
+    assert abs(r.loc["HM", "annual_revenue_km"] - 2 * t.loc["THM_1", "annual_km"]) < 0.1
+    assert abs(r.loc["HM", "annual_service_hours"] - t.loc["THM_1", "annual_hours"]) < 0.1
+    assert abs(r.loc["HM", "avg_speed_kmh"] - t.loc["THM_1", "km"] / (22 / 60)) < 0.1
+    # HZ: km counted, no hours, speed blank instead of infinite.
+    assert r.loc["HZ", "annual_revenue_km"] > 0 and r.loc["HZ", "annual_service_hours"] == 0
+    assert pd.isna(r.loc["HZ", "avg_speed_kmh"])
+    assert json.loads((Path(out) / "summary.json").read_text())["invalid_duration_trips"] == 2
+
+
+def _trip_update_feed(feed_ts=1000):
+    """Synthetic TripUpdates feed covering the FR04.4 stop selection cases."""
+    from google.transit import gtfs_realtime_pb2 as rt
+
+    STU = rt.TripUpdate.StopTimeUpdate
+    msg = rt.FeedMessage()
+    msg.header.gtfs_realtime_version = "2.0"
+    msg.header.timestamp = feed_ts
+
+    def add(trip_id, vehicle, stops):
+        tu = msg.entity.add(id=trip_id).trip_update
+        tu.trip.trip_id = trip_id
+        tu.trip.route_id = "99"
+        if vehicle:
+            tu.vehicle.id = vehicle
+        for seq, arr, dep, rel in stops:
+            s = tu.stop_time_update.add()
+            if seq is not None:
+                s.stop_sequence = seq
+            s.stop_id = f"S{seq}"
+            if arr is not None:
+                s.arrival.time = arr
+                s.arrival.scheduled_time = arr - 60
+            if dep is not None:
+                s.departure.time = dep
+            if rel is not None:
+                s.schedule_relationship = rel
+    # A: retained old stop (1), last passed (2), skipped stop (3), no time (4), next (5), later (6)
+    add("A", "bus_1", [(1, 900, 900, None), (2, 990, 995, None), (3, 999, None, STU.SKIPPED),
+                       (4, None, None, None), (5, 1030, 1035, None), (6, 1100, 1100, None)])
+    add("B", None, [(1, 900, 900, None), (2, 1100, 1100, None)])          # no vehicle
+    add("C", "bus_3", [(7, None, 1010, None), (8, 1200, 1200, STU.NO_DATA)])  # departure only
+    add("D", "bus_4", [])                                                  # empty updates
+    add("E", "bus_5", [(None, 1050, 1050, None), (9, 950, 950, None)])     # missing sequence
+    # F: detoured trip published as a modified trip (blank trip.trip_id), as Guelph does.
+    add("", "bus_6", [(3, 1040, 1040, None)])
+    f = msg.entity[-1].trip_update
+    f.trip.ClearField("route_id")
+    f.trip.modified_trip.affected_trip_id = "F"
+    f.trip.modified_trip.start_date = "20261121"
+    f.trip_properties.trip_id = "F_new"
+    # G: vehicle but no trip id anywhere: cannot be keyed.
+    add("", "bus_7", [(4, 1040, 1040, None)])
+    msg.entity[-1].trip_update.trip.ClearField("route_id")
+    return msg.SerializeToString()
+
+
+def test_trip_update_parse():
+    from log_trip_updates import parse
+
+    stats = {}
+    rows = parse(_trip_update_feed(), "2026-11-21T20:00:00+00:00", stats)
+    by_trip = {}
+    for r in rows:
+        by_trip.setdefault(r["trip_id"], {})[r["role"]] = r
+    assert set(by_trip) == {"A", "C", "E", "F"}, by_trip.keys()  # B no vehicle, D no updates
+    f = by_trip["F"]["next"]
+    assert f["trip_id_source"] == "modified_trip" and f["start_date"] == "20261121"
+    assert by_trip["A"]["next"]["trip_id_source"] == "trip"
+    assert stats["no_trip_id"] == 1  # G
+    assert all(len(v) <= 2 for v in by_trip.values())
+    a = by_trip["A"]
+    assert a["last_passed"]["stop_sequence"] == 2 and a["next"]["stop_sequence"] == 5
+    assert a["last_passed"]["arrival_time"] == 990 and a["last_passed"]["arrival_scheduled"] == 930
+    assert "delay_s" not in a["next"]  # raw times only (D9)
+    c = by_trip["C"]
+    assert set(c) == {"next"} and c["next"]["stop_sequence"] == 7  # departure fallback, NO_DATA out
+    assert c["next"]["arrival_time"] == "" and c["next"]["departure_time"] == 1010
+    e = by_trip["E"]
+    assert set(e) == {"last_passed"} and e["last_passed"]["stop_sequence"] == 9
+    assert stats["no_stop_sequence"] == 1
+
+
+def test_trip_update_no_duplicates_across_restart():
+    import csv
+    import tempfile
+
+    from log_trip_updates import FIELDS, append, day_path, key_of, load_keys, parse
+
+    folder = Path(tempfile.mkdtemp(prefix="gt_tu_"))
+    day = "20261121"
+    path = day_path(folder, day)
+    poll1 = parse(_trip_update_feed(1000), "t1")
+    poll2 = parse(_trip_update_feed(1030), "t2")
+
+    keys = load_keys(path)
+    append(poll1, folder, keys, day)
+    append(poll1, folder, keys, day)                       # same poll twice in one run
+    keys = load_keys(path)                                 # clean restart
+    append(poll1, folder, keys, day)
+    # Crash part way through a row of poll 2: the key columns are on disk, the rest is not.
+    with open(path, "a", newline="") as f:
+        f.write("t2,1030,A,99,,,bus_1,,last_passed,2,S")
+    keys = load_keys(path)                                 # restart repairs the tail
+    append(poll2, folder, keys, day)                       # replay poll 2
+    append(poll2, folder, keys, day)
+
+    with open(path, newline="") as f:
+        lines = list(csv.reader(f))
+    assert lines[0] == FIELDS
+    assert all(len(line) == len(FIELDS) for line in lines), "a damaged row survived"
+    with open(path, newline="") as f:
+        got = [key_of(r) for r in csv.DictReader(f)]
+    assert len(got) == len(set(got)) == len(poll1) + len(poll2)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

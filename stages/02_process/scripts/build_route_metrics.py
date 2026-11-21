@@ -45,12 +45,24 @@ def trip_lengths(feed: Feed) -> pd.DataFrame:
     return trips
 
 
-def trip_durations(feed: Feed) -> pd.Series:
+def trip_durations(feed: Feed) -> pd.DataFrame:
+    """Minutes per trip, plus a flag for trips whose duration cannot be measured (D10).
+
+    A trip with fewer than 2 stop times, or a first departure equal to (or after) its last
+    arrival, has no usable duration. Its km still count, but it is left out of service hours
+    and average speed.
+    """
     st = feed.stop_times.copy()
     st["dep"] = st.departure_time.map(gtfs_time_to_seconds)
     st["arr"] = st.arrival_time.map(gtfs_time_to_seconds)
     g = st.groupby("trip_id")
-    return ((g.arr.max() - g.dep.min()) / 60).rename("minutes")
+    out = pd.DataFrame({
+        "minutes": (g.arr.max() - g.dep.min()) / 60,
+        "n_stop_times": g.size(),
+    })
+    out["invalid_duration"] = (out.n_stop_times < 2) | ~(out.minutes > 0)
+    out.loc[out.invalid_duration, "minutes"] = np.nan
+    return out.drop(columns="n_stop_times")
 
 
 def main() -> None:
@@ -69,18 +81,22 @@ def main() -> None:
     days_per_service = active.groupby("service_id").size().rename("days_in_window")
 
     # Weekday reference: the Wednesday in the window with the most service.
-    active["weekday"] = pd.to_datetime(active.date).dt.weekday
+    active["weekday"] = pd.to_datetime(active.date).dt.day_of_week
     weds = active[active.weekday == 2]
     ref_day = weds.groupby("date").size().idxmax() if len(weds) else None
     ref_services = set(weds[weds.date == ref_day].service_id) if ref_day else set()
 
     trips = trip_lengths(feed)
     trips = trips.join(trip_durations(feed), on="trip_id")
+    # A trip with no stop times at all is also invalid.
+    trips["invalid_duration"] = trips.invalid_duration.fillna(True).astype(bool)
     trips = trips.join(days_per_service, on="service_id")
     trips["days_in_window"] = trips.days_in_window.fillna(0)
     trips["annual_runs"] = trips.days_in_window * 365 / window_days
     trips["annual_km"] = trips.km * trips.annual_runs
-    trips["annual_hours"] = trips.minutes / 60 * trips.annual_runs
+    trips["annual_hours"] = (trips.minutes / 60 * trips.annual_runs).fillna(0)
+    # km of trips with a usable duration, so speed compares like with like (D10).
+    trips["annual_km_timed"] = trips.annual_km.where(~trips.invalid_duration, 0)
     trips["runs_on_ref_weekday"] = trips.service_id.isin(ref_services)
     trips.to_csv(out / "trip_metrics.csv", index=False)
 
@@ -93,12 +109,18 @@ def main() -> None:
             annual_revenue_km=("annual_km", "sum"),
             annual_service_hours=("annual_hours", "sum"),
             avg_trip_km=("km", "mean"),
+            annual_km_timed=("annual_km_timed", "sum"),
             trips_using_stop_fallback=("km_source", lambda s: int((s == "stops").sum())),
+            invalid_duration_trips=("invalid_duration", "sum"),
         )
         .reset_index()
         .merge(feed.routes[["route_id"] + name_cols], on="route_id", how="left")
     )
-    routes["avg_speed_kmh"] = routes.annual_revenue_km / routes.annual_service_hours
+    # Blank (NaN) when a route has no trip with a usable duration.
+    hours = routes.annual_service_hours.where(routes.annual_service_hours > 0)
+    routes["avg_speed_kmh"] = routes.annual_km_timed / hours
+    routes["invalid_duration_trips"] = routes.invalid_duration_trips.astype(int)
+    routes = routes.drop(columns="annual_km_timed")
     routes = routes.sort_values("annual_revenue_km", ascending=False)
     routes = routes[["route_id"] + name_cols + [c for c in routes.columns
                                                 if c not in ["route_id"] + name_cols]]
@@ -112,9 +134,12 @@ def main() -> None:
         "annual_revenue_km": round(float(routes.annual_revenue_km.sum())),
         "annual_service_hours": round(float(routes.annual_service_hours.sum())),
         "trips_using_stop_fallback": int(routes.trips_using_stop_fallback.sum()),
+        "invalid_duration_trips": int(routes.invalid_duration_trips.sum()),
         "caveats": [
             "Revenue km only; deadhead is not in GTFS.",
             "Annualized from one feed window; seasonal routes may be overstated.",
+            "Trips with fewer than 2 stop times or zero duration count toward km but not "
+            "toward service hours or average speed (invalid_duration_trips).",
         ],
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2))

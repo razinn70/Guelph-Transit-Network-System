@@ -2,6 +2,8 @@
 
 Route 99 has a shape. Route 50U has no shape (tests the stop distance fallback) and a trip
 that runs past midnight (tests 24:00+ times). Family Day is removed via calendar_dates.
+Route HM has one normal trip and one single stop trip. Route HZ has only a single stop trip.
+Both test the invalid_duration flag (D10).
 """
 from pathlib import Path
 
@@ -10,7 +12,8 @@ D.mkdir(parents=True, exist_ok=True)
 
 files = {
     "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nGT,Guelph Transit,https://guelph.ca,America/Toronto\n",
-    "routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n99,GT,99,Mainline,3\n50U,GT,50U,Scottsdale,3\n",
+    "routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n99,GT,99,Mainline,3\n50U,GT,50U,Scottsdale,3\n"
+                  "HM,GT,HM,Hogg Mixed,3\nHZ,GT,HZ,Hogg Single,3\n",
     "calendar.txt": (
         "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
         "WKDY,1,1,1,1,1,0,0,20260105,20260201\n"
@@ -29,6 +32,7 @@ files = {
         "route_id,service_id,trip_id,shape_id\n"
         "99,WKDY,T99_1,SH99\n99,WKDY,T99_2,SH99\n99,SAT,T99_3,SH99\n"
         "50U,WKDY,T50_1,\n50U,WKDY,T50_2,\n"
+        "HM,WKDY,THM_1,SH99\nHM,WKDY,THM_2,SH99\nHZ,WKDY,THZ_1,SH99\n"
     ),
     "stop_times.txt": (
         "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
@@ -37,6 +41,9 @@ files = {
         "T99_3,09:00:00,09:00:00,S1,1\nT99_3,09:10:00,09:10:00,S2,2\nT99_3,09:22:00,09:22:00,S3,3\n"
         "T50_1,12:00:00,12:00:00,S4,1\nT50_1,12:08:00,12:08:00,S5,2\n"
         "T50_2,23:55:00,23:55:00,S4,1\nT50_2,24:03:00,24:03:00,S5,2\n"
+        "THM_1,10:00:00,10:00:00,S1,1\nTHM_1,10:10:00,10:10:00,S2,2\nTHM_1,10:22:00,10:22:00,S3,3\n"
+        "THM_2,11:00:00,11:00:00,S1,1\n"
+        "THZ_1,14:40:00,14:40:00,S1,1\n"
     ),
     "shapes.txt": (
         "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"

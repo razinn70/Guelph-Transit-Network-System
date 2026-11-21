@@ -4,3 +4,6 @@ route_id,service_id,trip_id,shape_id
 99,SAT,T99_3,SH99
 50U,WKDY,T50_1,
 50U,WKDY,T50_2,
+HM,WKDY,THM_1,SH99
+HM,WKDY,THM_2,SH99
+HZ,WKDY,THZ_1,SH99

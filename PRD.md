@@ -5,7 +5,7 @@
 | Owner | Rajin Uddin (B.Comp. Computer Science, University of Guelph) |
 | Faculty advisor | Dr. Luiza Antonie, CIS*4020 (invited, reply pending) |
 | Builder | Rajin, with Claude as coding assistant |
-| PRD version | 1.0, 2026-11-17 |
+| PRD version | 1.1, 2026-11-21 (FR04.4 added, D9) |
 | Status | Stages 01 to 04 coded and tested on fixture data. Not yet run on real data |
 | Inspiration | YYC Bus Audit by Blessing Udor (City of Calgary). Not Rajin's work. Always credit it |
 
@@ -104,6 +104,7 @@ and Rajin has reviewed it. Stage folders own the details. These are the contract
 | FR04.1 | Log vehicle positions every 30 s, skipping duplicate snapshots | Daily CSV in `output/logs/`. No two rows share both `feed_timestamp` and `vehicle_id` |
 | FR04.2 | At least 20 weekdays of logs in one service period | Count of distinct weekday dates logged, written in `references/logging_notes.md` |
 | FR04.3 | Lateness per route and hour | `route_reliability.csv` with median and 90th percentile lateness per route and hour |
+| FR04.4 | Log trip updates every 30 s: for each trip with a vehicle, the last passed stop and the next stop, chosen by time against the feed timestamp | Daily `trip_updates_YYYYMMDD.csv`, at most 2 rows per trip per poll, no duplicate (`trip_id`, `stop_sequence`, `feed_timestamp`) rows, including across restarts |
 
 ### Stage 05 Optimize
 | ID | Requirement | Acceptance test |

@@ -36,5 +36,10 @@ trips, service hours, and scheduled revenue kilometres per year.
 
 ## Checkpoint
 * Do the top routes by km match intuition (99 Mainline should be near the top)?
-* Average speeds between 15 and 30 km/h? Outside that range usually means a data problem.
+* `avg_speed_kmh` must be between 10 and 40 km/h for every route (pass or fail, FR02.4), unless
+  the outlier is explained in `references/checkpoint_notes.md`. 15 to 30 km/h is the typical
+  range; routes outside it are flagged for Rajin's review, not failures.
 * How many trips used the stop distance fallback?
+* How many trips are `invalid_duration` (fewer than 2 stop times, or zero duration)? Their km
+  count, but they are left out of service hours and `avg_speed_kmh` (D10). A route where every
+  trip is invalid has a blank speed.

@@ -54,6 +54,7 @@ This is the most time sensitive step. The analysis needs at least 4 weeks of dat
 - [ ] Choose where it runs for weeks. It needs a computer that stays awake and online about 18 hours a day:
   - **Option A, your laptop:** in Windows Settings, go to Power, and set sleep when plugged in to Never. Then run the logger in a terminal you leave open.
   - **Option B, the SoCS Linux server (better):** first check SoCS's rules on long running processes, or ask the help desk. If it's allowed, copy the project over with scp, then run `nohup python3 stages/04_realtime/scripts/log_vehicles.py > logger.out 2>&1 &`
+- [ ] Start the trip update logger as a second process next to it (FR04.4): `python stages\04_realtime\scripts\log_trip_updates.py` (on SoCS: `nohup python3 stages/04_realtime/scripts/log_trip_updates.py > trip_logger.out 2>&1 &`).
 - [ ] Check it once a day: the day's CSV should keep growing.
 - [ ] Write down the date logging started, and any gaps (laptop closed, Wi-Fi down) in `stages\04_realtime\references\logging_notes.md`.
 
@@ -66,8 +67,9 @@ This is the most time sensitive step. The analysis needs at least 4 weeks of dat
 - [ ] Run `python stages\02_process\scripts\build_route_metrics.py`
 - [ ] Open `stages\02_process\output\route_metrics.csv` in Excel and check:
   - [ ] Route 99 (Mainline) is near the top for annual km.
-  - [ ] `avg_speed_kmh` is between about 15 and 30 for every route. Anything outside that range is a data problem, not a finding.
+  - [ ] `avg_speed_kmh` must be between 10 and 40 km/h for every route (pass or fail, FR02.4), unless you explain the outlier in `checkpoint_notes.md`. 15 to 30 km/h is the typical range; routes outside it are flagged for your review, not failures.
   - [ ] `trips_using_stop_fallback` is 0 or close to it.
+  - [ ] Look at `invalid_duration_trips`. Those trips have fewer than 2 stop times or zero duration, so they count toward km but not toward hours or speed.
   - [ ] Do the numbers make sense for routes you actually ride?
 - [ ] Write 3 to 5 lines about what you noticed in `stages\02_process\references\checkpoint_notes.md`.
 
