@@ -1,0 +1,8 @@
+pandas>=2.1
+numpy>=1.26
+shapely>=2.0
+pyproj>=3.6
+requests>=2.31
+gtfs-realtime-bindings>=1.0
+ortools>=9.8
+pyarrow>=15

@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+99,GT,99,Mainline,3
+50U,GT,50U,Scottsdale,3

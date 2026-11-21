@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+stages/*/output/*
+!stages/*/output/.gitkeep
+!stages/08_outreach/output/*
+stages/01_acquire/references/manual/
+stages/03_spatial/references/*.geojson
+stages/03_spatial/references/census/
+tests/fixtures/mini_gtfs.zip
