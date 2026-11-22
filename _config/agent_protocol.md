@@ -34,6 +34,10 @@ Only one agent ever edits files. That is what keeps them from overwriting each o
 
 **Limit:** at most 2 review rounds per step. If Codex still blocks after round 2, stop and ask Rajin.
 
+**What counts as blocking (D13):** A BLOCKING finding must be likely in normal running, or cause
+damage that cannot be repaired from the logged data. Rare compound failures whose damage is
+repairable offline are SUGGESTIONS.
+
 ## When the loop can be skipped
 Typos, comments, and edits to `logs/` or `STATE.md`. Everything else goes through it.
 

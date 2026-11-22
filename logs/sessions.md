@@ -24,3 +24,8 @@ Next: unchanged.
 Did: added YOUR_CHECKLIST.md, PRD.md, STATE.md, DECISIONS.md, this log. Fixed .gitignore.
 Result: tests pass.
 Next: Rajin, YOUR_CHECKLIST.md Phases 0 to 3.
+
+## 2026-11-21 | Claude | stages 02, 04, agent protocol
+Did: set up the Codex review loop (D8) and git, pushed to GitHub. P1: stage 02 checkpoint run on real data, invalid_duration fix for single stop trips (D10); new trip update logger FR04.4 with modified trip handling and raw feed copies (D9, D11), PRD v1.1. Two Codex plan rounds and two diff rounds; remaining double failure issues accepted as known limits (D12); blocking rule added to protocol (D13).
+Result: 10 tests pass. Live logger test passed FR04.4 (0 duplicate keys, at most 2 rows per trip per poll, restart safe). Stage 02 checkpoint not yet reviewed by Rajin. Static feed is expired.
+Next: Claude, P2 fixes for D12, then stage 03 wards.

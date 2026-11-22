@@ -21,8 +21,10 @@ CHECKED: (what you actually ran or read, e.g. "ran tests/test_pipeline.py: 5 PAS
 ```
 
 Judge against `PRD.md` requirement ids (FR, NF, SM). A finding without a file and line, or a
-requirement id, is a suggestion, not a blocker. Do not rewrite the plan yourself; point at what
-is wrong and why.
+requirement id, is a suggestion, not a blocker. A BLOCKING finding must be likely in normal
+running, or cause damage that cannot be repaired from the logged data. Rare compound failures
+whose damage is repairable offline are SUGGESTIONS (D13). Do not rewrite the plan yourself;
+point at what is wrong and why.
 
 ## You must not
 * Edit, create or delete files (you run read only).
