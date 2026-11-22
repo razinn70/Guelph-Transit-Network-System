@@ -86,8 +86,8 @@ def _trip_update_feed(feed_ts=1000):
     msg.header.gtfs_realtime_version = "2.0"
     msg.header.timestamp = feed_ts
 
-    def add(trip_id, vehicle, stops):
-        tu = msg.entity.add(id=trip_id).trip_update
+    def add(trip_id, vehicle, stops, eid=None):
+        tu = msg.entity.add(id=eid or trip_id).trip_update
         tu.trip.trip_id = trip_id
         tu.trip.route_id = "99"
         if vehicle:
@@ -112,15 +112,28 @@ def _trip_update_feed(feed_ts=1000):
     add("D", "bus_4", [])                                                  # empty updates
     add("E", "bus_5", [(None, 1050, 1050, None), (9, 950, 950, None)])     # missing sequence
     # F: detoured trip published as a modified trip (blank trip.trip_id), as Guelph does.
-    add("", "bus_6", [(3, 1040, 1040, None)])
+    add("", "bus_6", [(3, 1040, 1040, None)], eid="F_ent")
     f = msg.entity[-1].trip_update
     f.trip.ClearField("route_id")
     f.trip.modified_trip.affected_trip_id = "F"
     f.trip.modified_trip.start_date = "20261121"
     f.trip_properties.trip_id = "F_new"
     # G: vehicle but no trip id anywhere: cannot be keyed.
-    add("", "bus_7", [(4, 1040, 1040, None)])
+    add("", "bus_7", [(4, 1040, 1040, None)], eid="G_ent")
     msg.entity[-1].trip_update.trip.ClearField("route_id")
+
+    def modified(trip_id, vehicle, stops, eid):
+        """Modified version of a plain trip, keyed by trip_properties as Guelph publishes it."""
+        add("", vehicle, stops, eid=eid)
+        tu = msg.entity[-1].trip_update
+        tu.trip.modified_trip.affected_trip_id = trip_id
+        tu.trip_properties.trip_id = trip_id
+    # H: plain and modified versions of one trip with different predicted times: modified wins.
+    add("H", "bus_8", [(5, 1040, 1040, None)], eid="H_plain")
+    modified("H", "bus_8", [(5, 1045, 1045, None)], eid="H_mod")
+    # I: plain and modified versions with the same times.
+    add("I", "bus_9", [(6, 1050, 1050, None)], eid="I_plain")
+    modified("I", "bus_9", [(6, 1050, 1050, None)], eid="I_mod")
     return msg.SerializeToString()
 
 
@@ -132,11 +145,20 @@ def test_trip_update_parse():
     by_trip = {}
     for r in rows:
         by_trip.setdefault(r["trip_id"], {})[r["role"]] = r
-    assert set(by_trip) == {"A", "C", "E", "F"}, by_trip.keys()  # B no vehicle, D no updates
-    f = by_trip["F"]["next"]
-    assert f["trip_id_source"] == "modified_trip" and f["start_date"] == "20261121"
-    assert by_trip["A"]["next"]["trip_id_source"] == "trip"
+    # B no vehicle, D no updates, G no id. F is keyed on its running id from trip_properties.
+    assert set(by_trip) == {"A", "C", "E", "F_new", "H", "I"}, by_trip.keys()
+    f = by_trip["F_new"]["next"]
+    assert f["trip_id_source"] == "trip_properties" and f["affected_trip_id"] == "F"
+    assert f["is_modified"] == 1 and f["entity_id"] == "F_ent" and f["start_date"] == "20261121"
+    a_next = by_trip["A"]["next"]
+    assert a_next["trip_id_source"] == "trip" and a_next["is_modified"] == 0
+    assert a_next["affected_trip_id"] == ""
     assert stats["no_trip_id"] == 1  # G
+    # Collisions: one row set per trip, modified wins, times compared.
+    assert len([r for r in rows if r["trip_id"] == "H"]) == 1
+    assert by_trip["H"]["next"]["entity_id"] == "H_mod" and by_trip["H"]["next"]["arrival_time"] == 1045
+    assert by_trip["I"]["next"]["entity_id"] == "I_mod"
+    assert stats["collisions"] == 2 and stats["collisions_times_differ"] == 1
     assert all(len(v) <= 2 for v in by_trip.values())
     a = by_trip["A"]
     assert a["last_passed"]["stop_sequence"] == 2 and a["next"]["stop_sequence"] == 5
@@ -169,7 +191,7 @@ def test_trip_update_no_duplicates_across_restart():
     append(poll1, folder, keys, day)
     # Crash part way through a row of poll 2: the key columns are on disk, the rest is not.
     with open(path, "a", newline="") as f:
-        f.write("t2,1030,A,99,,,bus_1,,last_passed,2,S")
+        f.write("t2,1030,A,A,trip,0,,99,,,bus_1,,last_passed,2,S")
     keys = load_keys(path)                                 # restart repairs the tail
     append(poll2, folder, keys, day)                       # replay poll 2
     append(poll2, folder, keys, day)
@@ -181,6 +203,118 @@ def test_trip_update_no_duplicates_across_restart():
     with open(path, newline="") as f:
         got = [key_of(r) for r in csv.DictReader(f)]
     assert len(got) == len(set(got)) == len(poll1) + len(poll2)
+
+
+def test_trip_update_summary_and_raw_pb():
+    import tempfile
+    from datetime import datetime
+
+    from log_trip_updates import load_summary, save_raw, update_summary
+
+    folder = Path(tempfile.mkdtemp(prefix="gt_tus_"))
+    s = load_summary(folder, "20261121")
+    update_summary(s, folder, {"collisions": 2, "collisions_times_differ": 1,
+                               "feed_timestamp": 1000}, written=10)
+    s = load_summary(folder, "20261121")                   # restart keeps the totals
+    update_summary(s, folder, {"collisions": 1, "feed_timestamp": 1030}, written=5)
+    s = load_summary(folder, "20261121")
+    assert (s["polls_counted"], s["rows_written"], s["collisions"],
+            s["collisions_times_differ"], s["last_feed_timestamp"]) == (2, 15, 3, 1, 1030)
+
+    t = datetime(2026, 11, 21, 16, 7)
+    first = save_raw(b"feed-a", folder, t)
+    again = save_raw(b"feed-b", folder, datetime(2026, 11, 21, 16, 14))   # same slot
+    later = save_raw(b"feed-c", folder, datetime(2026, 11, 21, 16, 15))   # next slot
+    assert first.name == "tripupdates_20261121T1600.pb" and again is None
+    assert first.read_bytes() == b"feed-a"                 # never overwritten
+    assert later.name == "tripupdates_20261121T1615.pb"
+
+
+def test_trip_update_write_failure_then_retry():
+    """FR04.4: a failed write must not leave keys behind that block the retry."""
+    import builtins
+    import tempfile
+    from unittest import mock
+
+    import log_trip_updates as ltu
+
+    poll = ltu.parse(_trip_update_feed(1000), "t1")
+    real_open = builtins.open
+
+    def failing_append_open(file, mode="r", *a, **kw):
+        if "a" in mode:
+            raise OSError("disk full")
+        return real_open(file, mode, *a, **kw)
+
+    # Case 1: nothing reaches the disk.
+    folder = Path(tempfile.mkdtemp(prefix="gt_fail1_"))
+    keys = ltu.load_keys(ltu.day_path(folder, "20261121"))
+    with mock.patch("builtins.open", failing_append_open):
+        try:
+            ltu.append(poll, folder, keys, "20261121")
+            raise AssertionError("expected the write to fail")
+        except OSError:
+            pass
+    assert keys == set()
+    _, n = ltu.append(poll, folder, keys, "20261121")      # retry
+    assert n == len(poll)
+
+    # Case 2: the rows reach the disk but the flush to disk reports an error.
+    folder = Path(tempfile.mkdtemp(prefix="gt_fail2_"))
+    keys = ltu.load_keys(ltu.day_path(folder, "20261121"))
+    with mock.patch.object(ltu.os, "fsync", side_effect=OSError("io error")):
+        try:
+            ltu.append(poll, folder, keys, "20261121")
+            raise AssertionError("expected the flush to fail")
+        except OSError:
+            pass
+    assert len(keys) == len(poll)                          # resynced from what is on disk
+    _, n = ltu.append(poll, folder, keys, "20261121")
+    assert n == 0
+    got = pd.read_csv(ltu.day_path(folder, "20261121"), dtype=str)
+    assert len(got) == len(poll) and not got.duplicated(list(ltu.KEY)).any()
+
+
+def test_trip_update_empty_poll_still_counted():
+    """A new snapshot with no usable stops keeps its diagnostics; a replay is not recounted."""
+    import tempfile
+
+    from google.transit import gtfs_realtime_pb2 as rt
+
+    import log_trip_updates as ltu
+
+    STU = rt.TripUpdate.StopTimeUpdate
+    msg = rt.FeedMessage()
+    msg.header.gtfs_realtime_version = "2.0"
+    msg.header.timestamp = 2000
+    for eid, modified in [("J_plain", False), ("J_mod", True)]:
+        tu = msg.entity.add(id=eid).trip_update
+        tu.vehicle.id = "bus_10"
+        if modified:
+            tu.trip.modified_trip.affected_trip_id = "J"
+            tu.trip_properties.trip_id = "J"
+        else:
+            tu.trip.trip_id = "J"
+        s = tu.stop_time_update.add(stop_sequence=1, stop_id="S1")
+        s.schedule_relationship = STU.SKIPPED
+        s = tu.stop_time_update.add(stop_id="S2")          # no stop_sequence
+        s.arrival.time = 2100
+    content = msg.SerializeToString()
+
+    folder = Path(tempfile.mkdtemp(prefix="gt_empty_"))
+    day = "20261121"
+    keys, summary = ltu.load_keys(ltu.day_path(folder, day)), ltu.load_summary(folder, day)
+    line, ts = ltu.handle_poll(content, "t1", folder, keys, summary, None, day)
+    assert line is not None and "1 collisions" in line and ts == 2000
+    s = ltu.load_summary(folder, day)
+    assert (s["polls_counted"], s["rows_written"], s["collisions"], s["no_stop_sequence"]) == \
+        (1, 0, 1, 2)
+    # Same snapshot again in the same run: skipped.
+    assert ltu.handle_poll(content, "t2", folder, keys, summary, ts, day)[0] is None
+    # Restart, then the same snapshot is fetched again: written nowhere, not recounted.
+    keys, summary = ltu.load_keys(ltu.day_path(folder, day)), ltu.load_summary(folder, day)
+    ltu.handle_poll(content, "t3", folder, keys, summary, None, day)
+    assert ltu.load_summary(folder, day)["polls_counted"] == 1
 
 
 if __name__ == "__main__":

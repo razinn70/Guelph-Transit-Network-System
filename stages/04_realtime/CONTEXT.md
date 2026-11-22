@@ -24,6 +24,17 @@ Record what buses actually do, so the analysis is not based on the timetable alo
    SKIPPED and NO_DATA stops, stops with no time, and stops with no `stop_sequence` are skipped.
    No duplicate (`trip_id`, `stop_sequence`, `feed_timestamp`) rows, including across restarts:
    on start the file is cut back to its last complete line and its keys are reloaded.
+   **Modified trips (D11).** Guelph publishes detours as GTFS Realtime modified trips, often
+   alongside the plain entity for the same trip. Trip id is `trip_properties.trip_id`, then
+   `trip_id`, then `modified_trip.affected_trip_id` (`trip_id_source` says which). When several
+   entities in one poll share a trip id, the modified one wins, then the newest entity
+   timestamp, then the highest entity id. `entity_id`, `is_modified` and `affected_trip_id` are
+   kept; use `affected_trip_id` to match a detoured trip to the static feed.
+   Collisions, and how many had different predicted times, are printed per poll and totalled in
+   `output/logs/trip_update_summary_YYYYMMDD.json`, so the "same times" assumption is checked
+   every day.
+   **Raw feed.** The untouched `tripupdates.pb` is saved once per 15 minutes to
+   `output/logs/raw_pb/tripupdates_YYYYMMDDTHHMM.pb`. Never edit or overwrite these files.
 3. Later (script to write once data exists): match each logged position to its trip's
    scheduled stop times and compute lateness per route, per hour of day.
 
@@ -32,6 +43,8 @@ Record what buses actually do, so the analysis is not based on the timetable alo
 |---|---|
 | `output/logs/vehicles_*.csv` | Raw position log, one file per day |
 | `output/logs/trip_updates_*.csv` | Raw trip update log, one file per day: last passed and next stop per trip, raw arrival and departure times (POSIX seconds) and their scheduled times |
+| `output/logs/trip_update_summary_*.json` | Daily totals: polls, rows, collisions, collisions with different times, skipped entities and stops |
+| `output/logs/raw_pb/tripupdates_*.pb` | Untouched trip update feed, one per 15 minutes, read only |
 | `output/route_reliability.csv` | (later) median and 90th percentile lateness per route and hour |
 
 ## Known limits of the trip update log
@@ -45,7 +58,8 @@ Record what buses actually do, so the analysis is not based on the timetable alo
 About 70 buses at peak, 2 polls a minute, roughly 18 hours a day: on the order of
 150,000 rows (about 15 MB of CSV) per day. Fine for a laptop. Compress old days.
 Trip updates: about 2 rows for each of about 250 trips per poll, on the order of 1 million rows
-(about 100 MB of CSV) per day. Measured figure goes in `references/logging_notes.md`.
+(about 100 MB of CSV) per day. Measured 2026-11-21: about 228 rows and 0.035 MB of CSV a poll,
+roughly 75 MB a day. Raw feed copies: about 0.3 MB each, 4 an hour, roughly 22 MB a day.
 
 ## Checkpoint
 * After the first day: are positions inside Guelph? Do `trip_id` values match the static feed?

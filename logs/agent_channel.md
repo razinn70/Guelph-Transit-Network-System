@@ -286,3 +286,104 @@ Deviation found in the live run, not in the plan. Stopped before the diff review
 * Live test otherwise: 5 polls over 2 runs, 0 duplicate keys, restart replay wrote 0 rows,
   about 228 rows and 0.035 MB of CSV a poll (about 75 MB a day at 18 h). 0 of 1,138 trip ids are
   in the expired static feed, as D9 expects.
+
+### DECISION P1 (modified trips) | Rajin
+1. Modified trips: approved as Claude recommended (key on trip_properties.trip_id then trip_id,
+   affected_trip_id in its own column, modified wins on collision, new test). Plus:
+   a. Keep entity_id and an is_modified column.
+   b. Each poll, count collisions and whether their predicted times differ. Print it in the poll
+      line and write a daily summary, so the "same times" assumption is checked continuously.
+   c. Save the untouched tripupdates.pb every 15 minutes to output/logs/raw_pb/ (never edited).
+   d. Check log_vehicles.py for the same problem; if blank trip_id is significant, apply the same
+      fallback there with a trip_id_source column and a test.
+   Record the stopgap and these choices in D10.
+2. Rename checkpoint_nodes.md to checkpoint_notes.md.
+3. Rerun the live check, run the Codex diff review (round 1 of 2 for this diff). If it passes:
+   commit, then STATE.md and logs/sessions.md per PRD 10.3.
+
+### EXECUTION NOTE P1.2 | 2026-11-21 | Claude Code
+* Done: items 1a to 1c and 2. Recorded in D11, not D10: D10 already holds the invalid_duration
+  decision and DECISIONS.md is append only. affected_trip_id is kept as a third fallback for the
+  trip id (after trip_properties.trip_id and trip_id) so a modified entity without
+  trip_properties is not dropped.
+* 1d: vehicle positions had 0 blank trip_id (102 logged rows today, 33 live vehicles, 0 modified
+  trips). Not significant, so `log_vehicles.py` is unchanged.
+* Summary counting: a poll that writes 0 new rows (a replay after restart) is not added to the
+  daily summary, so totals are not counted twice.
+* `tests/test_pipeline.py`: 8 PASS.
+* Live check, 5 polls over 2 runs (second run is a restart): 1,094 rows, 0 duplicate keys, at
+  most 2 rows per trip per poll (FR04.4 passes), restart replay wrote 0 rows, about 218 rows and
+  0.038 MB of CSV a poll. All trip ids came from trip_properties; 784 rows modified, 310 plain.
+  One raw feed saved (279 KB).
+* Finding for Rajin: 91 collisions over 5 polls, 14 (15%) with different predicted times. The
+  "same times" assumption does not fully hold; the modified entity is the one kept.
+
+### DIFF REVIEW REQUEST P1.1 | Claude Code
+Scope: everything since the scaffold commit, `git diff 7d42768` (working tree), which covers
+commit d620163 (not yet reviewed) and the uncommitted changes above.
+
+### DIFF REVIEW P1.1 | Codex
+VERDICT: APPROVE WITH CHANGES
+
+BLOCKING:
+
+1. **FR04.4:** [log_trip_updates.py:235](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/log_trip_updates.py:235) adds keys before the CSV write succeeds. The main loop catches write failures and continues with those keys retained. Reproduced with a simulated open failure: zero rows persisted, seven keys retained, and replay wrote zero rows. Ensure failed writes restore keys to the persisted state and repair any partial tail before retrying. Add a failure and retry test.
+
+2. **FR04.4 / DECISION P1 modified trips, 1b:** [log_trip_updates.py:317](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/log_trip_updates.py:317) gates diagnostics on selected rows, and summary updates on written rows. A new poll with no eligible stops silently loses its collision and skip counts. Reproduced one collision and two missing sequences: no poll output or summary update. Distinguish new empty polls from replays and retain their diagnostics.
+
+SUGGESTIONS:
+
+1. **FR02.4:** [checkpoint_notes.md:4](C:/project/guelph-transit/guelph-transit/stages/02_process/references/checkpoint_notes.md:4) remains a placeholder. Routes 2871 and 2870 have blank speeds with 15 and 6 invalid trips respectively. The approved calculation fix is implemented, but FR02.4 acceptance still needs Rajin’s explicit explanation.
+
+CHECKED:
+
+- Ran `git diff 7d42768`; reviewed all changed files against PLAN P1 rev 2, every DECISION P1 entry, PRD v1.1, and the required repo context.
+- Ran `python tests/test_pipeline.py`: two tests passed before sandbox write denial. Individual checks yielded four passing tests total; four tests require filesystem writes and could not complete. Confirmed the failure with `.venv/Scripts/python.exe`.
+- Additional in-memory duration checks passed; reproduced both blockers without writing files.
+- Existing outputs: exact, unique FR02.1 route membership; fallback count present; 1,094 trip update rows across five timestamps, zero duplicate keys, maximum two rows per trip per timestamp. Parsed the saved protobuf successfully.
+- `git diff --check 7d42768` passed. No files edited or checkpoints marked reviewed.
+
+### DECISION P1 (diff review 1) | Rajin
+Approved: apply both blocker fixes as described, with their tests, then run diff review round 2.
+D11 is the right call. If round 2 passes: commit, push, update STATE.md and logs/sessions.md.
+If Codex still blocks after round 2, stop.
+
+### RESPONSE DIFF P1.1 | Claude Code
+* Blocker 1 fixed: `append()` adds keys only after the write and fsync succeed. On any failure
+  it repairs the tail and reloads keys from disk, then re-raises; the main loop logs the error
+  and the next poll retries. Test `test_trip_update_write_failure_then_retry`: (a) open fails,
+  nothing persisted, keys empty, retry writes every row; (b) rows written but fsync fails, keys
+  resynced from disk, retry writes 0, no duplicate key.
+* Blocker 2 fixed: new `handle_poll()`. Duplicate snapshots are detected by the feed header
+  timestamp (from `parse` stats), not by rows. The daily summary stores `last_feed_timestamp`
+  and counts a snapshot only when its timestamp is newer, so a new snapshot with 0 usable rows
+  keeps its collisions and skips, and a replay after restart is not recounted. Summary key
+  `polls_written` renamed `polls_counted`. Test `test_trip_update_empty_poll_still_counted`.
+* Suggestion 1 (Hogg explanation in checkpoint_notes.md) is Rajin's; Claude does not write it.
+* `tests/test_pipeline.py`: 10 PASS.
+* Live check (old test logs moved aside first): 5 polls over 2 runs with a restart, 961 rows,
+  0 duplicate keys, at most 2 rows per trip per poll, summary polls_counted 5 (replay not
+  counted), 80 collisions, 6 with different times.
+
+### DIFF REVIEW P1.2 | Codex
+VERDICT: APPROVE WITH CHANGES
+
+BLOCKING:
+
+1. **FR04.4:** [log_trip_updates.py:258](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/log_trip_updates.py:258) clears keys before recovery succeeds. If the CSV flush fails and `load_keys()` also fails, the main loop continues with an empty key set. Reproduced in memory: seven rows persisted, recovery failed, retry produced seven duplicate keys. Require successful recovery before another append, and test this failure sequence. The original open failure case is fixed.
+
+2. **FR04.4 / DECISION P1 modified trips, 1b:** [log_trip_updates.py:284](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/log_trip_updates.py:284) advances the summary timestamp before saving succeeds. After a failed summary write, replay skips persistence at [line 322](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/log_trip_updates.py:322) and returns success. Reproduced with zero successful summary writes; restarting before a newer snapshot loses those diagnostics. Commit summary state only after persistence succeeds, and test failure followed by replay. Ordinary empty polls are now counted correctly.
+
+This is the final round. Stop and refer these remaining blockers to Rajin under the protocol.
+
+SUGGESTIONS:
+
+1. **FR02.4:** [checkpoint_notes.md:4](C:/project/guelph-transit/guelph-transit/stages/02_process/references/checkpoint_notes.md:4) still needs Rajin’s explanation for routes 2871 and 2870: blank speeds, with 15 and 6 invalid trips respectively. The approved calculation change is implemented.
+
+CHECKED:
+
+- Ran `git diff 7d42768`; reviewed against PLAN P1 rev 2, every DECISION P1 entry, PRD v1.1, and required repository context.
+- Ran `.venv/Scripts/python.exe tests/test_pipeline.py`: two passes before sandbox write denial. Running tests individually yielded four passes; six require filesystem writes and could not complete.
+- Additional in-memory checks passed for route metrics, invalid durations, and both original blocker reproductions. Reproduced the two remaining failure paths above without filesystem writes.
+- Existing outputs: 34 unique routes with exact FR02.1 membership; fallback count present; 961 trip update rows across five timestamps, zero duplicate keys, maximum two rows per trip per timestamp. Summary matches 961 rows and five polls. Both saved protobufs parsed.
+- `git diff --check 7d42768` passed. No files edited or checkpoints marked reviewed.
