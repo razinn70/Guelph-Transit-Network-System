@@ -61,5 +61,36 @@ Trip updates: about 2 rows for each of about 250 trips per poll, on the order of
 (about 100 MB of CSV) per day. Measured 2026-11-21: about 228 rows and 0.035 MB of CSV a poll,
 roughly 75 MB a day. Raw feed copies: about 0.3 MB each, 4 an hour, roughly 22 MB a day.
 
+## Server (D14)
+Both loggers run on `jinn-vps` as systemd services `gt-vehicles` and `gt-trip_updates`
+(started 2026-11-21), in `/root/guelph-transit`. Server timezone is America/Toronto. Logs are
+on the server in `/root/guelph-transit/stages/04_realtime/output/logs/`, not on the laptop.
+Follow the server rules in `CLAUDE.md`. Run these from the workspace root in PowerShell.
+
+**Check** (read only):
+```powershell
+ssh jinn-vps "systemctl is-active gt-vehicles gt-trip_updates; journalctl -u gt-vehicles -n 5 --no-pager; journalctl -u gt-trip_updates -n 5 --no-pager; ls -la /root/guelph-transit/stages/04_realtime/output/logs; df -h /"
+```
+Both must say `active`, and the newest files must have been written in the last few minutes
+(during service hours). A night gap of roughly 1 am to 6 am is normal: nothing is written when
+no buses report.
+
+**Download** to a separate folder, so laptop logs are never overwritten:
+```powershell
+New-Item -ItemType Directory -Force stages\04_realtime\output\logs_server
+scp -r "jinn-vps:/root/guelph-transit/stages/04_realtime/output/logs/*" stages\04_realtime\output\logs_server\
+```
+
+**Redeploy** after a code change is committed (ask Rajin first; this restarts the loggers):
+```powershell
+git archive --format=zip -o "$env:TEMP\guelph-transit.zip" HEAD
+scp "$env:TEMP\guelph-transit.zip" jinn-vps:~/guelph-transit.zip
+ssh jinn-vps "cd /root/guelph-transit && unzip -oq ~/guelph-transit.zip && .venv/bin/pip install -q --only-binary=:all: -r requirements.txt && .venv/bin/python tests/test_pipeline.py && systemctl restart gt-vehicles gt-trip_updates && systemctl is-active gt-vehicles gt-trip_updates"
+```
+Logs survive a redeploy, because `output/` contents are not in the archive. The services
+restart only if every test passes. `unzip -o` overwrites files but does not delete files
+removed from the repo; remove those by hand (ask Rajin first). The restart costs one or two
+polls; the logger skips snapshots already written, so no duplicate rows.
+
 ## Checkpoint
 * After the first day: are positions inside Guelph? Do `trip_id` values match the static feed?

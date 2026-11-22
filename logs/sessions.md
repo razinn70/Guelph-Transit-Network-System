@@ -29,3 +29,8 @@ Next: Rajin, YOUR_CHECKLIST.md Phases 0 to 3.
 Did: set up the Codex review loop (D8) and git, pushed to GitHub. P1: stage 02 checkpoint run on real data, invalid_duration fix for single stop trips (D10); new trip update logger FR04.4 with modified trip handling and raw feed copies (D9, D11), PRD v1.1. Two Codex plan rounds and two diff rounds; remaining double failure issues accepted as known limits (D12); blocking rule added to protocol (D13).
 Result: 10 tests pass. Live logger test passed FR04.4 (0 duplicate keys, at most 2 rows per trip per poll, restart safe). Stage 02 checkpoint not yet reviewed by Rajin. Static feed is expired.
 Next: Claude, P2 fixes for D12, then stage 03 wards.
+
+## 2026-11-21 | Claude | stage 04 server
+Did: deployed both long loggers to `jinn-vps` as systemd services `gt-vehicles` and `gt-trip_updates` (D14). Timezone America/Toronto, venv with binary wheels, no swap file (1 GB partition exists). Server rules added to CLAUDE.md; check, download and redeploy commands in stages/04_realtime/CONTEXT.md.
+Result: 10 tests pass on the server. Both services active after 2 minutes and writing logs.
+Next: Rajin stops laptop loggers and notes the server start date. Claude, P2 (needs a redeploy), then stage 03 wards.

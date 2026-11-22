@@ -23,6 +23,15 @@ plan in `logs/agent_channel.md`, get a Codex review with `codex exec --sandbox r
 Rajin approves, execute, get a diff review, then close. You are the only agent that edits files.
 Never overrule a Codex blocker silently; ask Rajin.
 
+## Server rules (jinn-vps, D14)
+The long loggers run on the server `jinn-vps` (ssh host alias; services `gt-vehicles`,
+`gt-trip_updates`). Commands are in `stages/04_realtime/CONTEXT.md`.
+* Read only commands are fine without asking: `systemctl is-active` or `status`, `journalctl`,
+  `ls`, `df`, `free`, `cat`, `tail`, and downloading logs with `scp`.
+* Ask Rajin before any install, restart, redeploy, delete or config change on the server.
+* Never re-enable password login (SSH stays key only).
+* Never write the server address or login details into committed files; use `jinn-vps`.
+
 ## What this project is
 
 A map and analysis of Guelph Transit, built on open data, that answers one question:
