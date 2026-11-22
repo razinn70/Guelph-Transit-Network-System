@@ -30,6 +30,12 @@ The long loggers run on the server `jinn-vps` (ssh host alias; services `gt-vehi
   `ls`, `df`, `free`, `cat`, `tail`, and downloading logs with `scp`.
 * Ask Rajin before any install, restart, redeploy, delete or config change on the server.
 * Never re-enable password login (SSH stays key only).
+* Never change ssh, ufw or fail2ban without asking Rajin.
+* Security setup (D15, read from the server 2026-11-21): SSH on port 22, key login only
+  (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`, root by key only,
+  `MaxAuthTries 3`, in `/etc/ssh/sshd_config.d/00-hardening.conf`). ufw active: deny incoming,
+  allow outgoing, only 22/tcp open. fail2ban active with the `sshd` jail (`jail.local`):
+  5 failures in 10 minutes gives a 1 hour ban.
 * Never write the server address or login details into committed files; use `jinn-vps`.
 
 ## What this project is
