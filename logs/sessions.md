@@ -34,3 +34,8 @@ Next: Claude, P2 fixes for D12, then stage 03 wards.
 Did: deployed both long loggers to `jinn-vps` as systemd services `gt-vehicles` and `gt-trip_updates` (D14). Timezone America/Toronto, venv with binary wheels, no swap file (1 GB partition exists). Server rules added to CLAUDE.md; check, download and redeploy commands in stages/04_realtime/CONTEXT.md.
 Result: 10 tests pass on the server. Both services active after 2 minutes and writing logs.
 Next: Rajin stops laptop loggers and notes the server start date. Claude, P2 (needs a redeploy), then stage 03 wards.
+
+## 2026-12-22 | Claude | stage 04
+Did: FR04.2 check on `jinn-vps`, read only: all 20 weekday files Nov 23 to Dec 18 exist; one gap over 30 min (Dec 8, vehicles, 14:19 to 15:50); 8 routes cancelled from Dec 14. D16: FR04.2 not met in Fall (15 weekdays in one period), Winter is the FR04.2 period, period rule fixed before Winter data. Wrote PLAN P2 (D12 fixes plus `check_coverage.py`) and ran the Codex plan review.
+Result: 10 tests pass. Codex P2.1: APPROVE WITH CHANGES, 1 blocker (existing tests need call site changes), accepted in RESPONSE P2.1. No code changed. Waiting for Rajin's decision on P2.
+Next: Claude, P2 after Rajin approves; redeploy before Winter service starts.

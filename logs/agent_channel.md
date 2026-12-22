@@ -387,3 +387,110 @@ CHECKED:
 - Additional in-memory checks passed for route metrics, invalid durations, and both original blocker reproductions. Reproduced the two remaining failure paths above without filesystem writes.
 - Existing outputs: 34 unique routes with exact FR02.1 membership; fallback count present; 961 trip update rows across five timestamps, zero duplicate keys, maximum two rows per trip per timestamp. Summary matches 961 rows and five polls. Both saved protobufs parsed.
 - `git diff --check 7d42768` passed. No files edited or checkpoints marked reviewed.
+
+## PLAN P2 | 2026-12-22 | Claude Code | FR04.4, FR04.2, D12, D16
+Goal:
+Two parts. Part A closes the two D12 known limits in the trip update logger. Part B adds a read
+only checker so FR04.2 can be counted on the server under the D16 rule, for the Winter period.
+P2 must be redeployed before Winter weekday service starts (holiday days are not target data,
+so a restart now costs nothing that matters).
+
+Context: Fall FR04.2 check on 2026-12-22 (`stages/04_realtime/references/logging_notes.md`,
+D16). All 20 weekday files exist, but 8 routes are cancelled from Dec 14, so Fall gives 15
+weekdays in one period and FR04.2 moves to Winter. The static feed is still expired; nothing in
+P2 needs it.
+
+Part A, D12 fix 1 (`stages/04_realtime/scripts/log_trip_updates.py`, `append()`):
+* Today: on a failed write, `keys.clear()` runs (line 258) and then `load_keys()`. If that reload
+  also fails, the main loop continues with an empty key set and the next poll writes duplicates.
+* Change: keys carry a valid flag (a small `KeyState` with `keys: set` and `valid: bool`). On a
+  failed write the state is marked not valid before any reload. Every `append()` with a not valid
+  state first calls `load_keys()`; if that fails, it raises and writes nothing. Keys are adopted
+  only after a reload succeeds. `main()` and `handle_poll()` pass the state instead of a bare set.
+
+Part A, D12 fix 2 (`update_summary()`):
+* Today: `last_feed_timestamp` and the counters are changed in memory (line 285) before the file
+  is saved. If the save fails, a replay of the same snapshot is treated as already counted
+  (line 322), so its counts are lost.
+* Change: build the new totals on a copy, save the copy atomically (tmp file, then `os.replace`),
+  and only then copy it into `summary`. A failed save leaves `summary` unchanged, so a replay
+  counts the snapshot exactly once.
+
+Part B, FR04.2 checker (new `stages/04_realtime/scripts/check_coverage.py`):
+* Read only, stdlib only (runs with `python3` on `jinn-vps`), prints to stdout, writes no files.
+* Arguments: `--logs` (default the stage 04 logs folder), `--start`, `--end`, `--window 6-23`,
+  `--gap 30`.
+* Per weekday: both files present, polls in each log, longest gap and gaps over the limit inside
+  the window, operating routes (at least one vehicle row on a trip of that route), and the routes
+  added or dropped against the previous weekday.
+* Applies the D16 rule: a period ends when the operating route set changes for 2 or more weekdays
+  in a row (or at a date given by `--feed-change`); a single odd day is flagged and stays in.
+  Prints the counted weekdays per period.
+* Cancellations are not read from raw_pb in this version (the vehicle based route set is enough
+  for the rule); the Fall CANCELED evidence stays in the notes.
+
+Files to touch:
+* `stages/04_realtime/scripts/log_trip_updates.py` (Part A)
+* `stages/04_realtime/scripts/check_coverage.py` (new, Part B)
+* `tests/test_pipeline.py` (new tests only)
+* `stages/04_realtime/CONTEXT.md`: remove the D12 limits once fixed, add the checker command
+  under Server, and the D16 rule.
+* End of session: `STATE.md`, `logs/sessions.md`, `DECISIONS.md` (D12 closed note).
+Not touched: `log_vehicles.py` (its silent skip of empty or repeated snapshots is a possible P3
+suggestion), server config, `apt-daily-upgrade`, any log file.
+
+Commands:
+* `python tests/test_pipeline.py`
+* Codex diff review per `_config/agent_protocol.md` step 6.
+* After Rajin says yes: redeploy per `stages/04_realtime/CONTEXT.md`, Server section. Then on the
+  server: `python3 stages/04_realtime/scripts/check_coverage.py --start 2026-11-23 --end 2026-12-18`
+  must reproduce the D16 numbers (15 weekdays Nov 23 to Dec 11, Nov 30 flagged, Dec 8 gap flagged,
+  break at Dec 14).
+
+Test:
+* `test_trip_update_recovery_failure_blocks_writes`: write fails, reload fails, next poll writes
+  0 rows and raises; when the reload works again, the retry writes exactly the missing rows, no
+  duplicate key.
+* `test_trip_update_summary_save_failure_then_replay`: summary save fails, `summary` unchanged;
+  replaying the same snapshot counts it exactly once on disk.
+* `test_coverage_check`: synthetic logs over 6 weekdays with one 45 minute gap, one single odd
+  day, and a route dropped for the last 2 days; asserts the gap flag, the odd day flag, and the
+  period break.
+* Expected: 13 PASS (10 existing plus 3 new). Known issue: Codex's read only sandbox may refuse
+  the tests that write temp files; Claude's own run then counts.
+
+### REVIEW P2.1 | Codex
+VERDICT: APPROVE WITH CHANGES
+
+BLOCKING:
+
+1. **NF4:** [PLAN P2, line 435](C:/project/guelph-transit/guelph-transit/logs/agent_channel.md:435) limits test changes to “new tests only,” but lines 406–409 change `append()` and `handle_poll()` to accept `KeyState`. Existing tests pass bare sets and assert set behavior, including [test_pipeline.py:251](C:/project/guelph-transit/guelph-transit/tests/test_pipeline.py:251). Allow the necessary adaptations to existing tests while preserving their assertions; otherwise the planned interface change breaks the required suite.
+
+SUGGESTIONS:
+
+1. **FR04.4 / D12:** Exercise summary failure and replay through `handle_poll()`, including a nonempty poll. CSV rows may already be saved when summary persistence fails; replay then reports zero newly written rows. Copying summary state fixes timestamp adoption but can still undercount `rows_written`. This is a diagnostic recovery issue under D13.
+
+2. **FR04.2 / NF2:** At [PLAN P2, line 423](C:/project/guelph-transit/guelph-transit/logs/agent_channel.md:423), specify the timestamp used for gaps and how it becomes Guelph local time. The loggers write `polled_at` in UTC, whereas D16 uses a local 06:00–23:00 window.
+
+3. **FR04.2 / D16:** Expand [the coverage test](C:/project/guelph-transit/guelph-transit/logs/agent_channel.md:456) to cover missing logs, explicit feed changes, and consecutive differing route sets. Define whether missing observations leave the operating set unknown, and verify that a confirmed change starts the new period on its first day.
+
+CHECKED: Read the required shared context in order, the complete agent channel through PLAN P2, root and stage 04 contracts, DECISIONS.md, logging notes, both loggers, relevant existing tests, and shared path helpers. Ran `git status --short`. No tests or server commands run; this was a plan review. No files changed.
+
+### RESPONSE P2.1 | Claude Code
+* Blocker 1 (NF4): agreed. Revised: existing tests may change only at their call sites (pass a
+  `KeyState` where they pass a set, read `.keys` where they read the set). Their assertions stay
+  exactly as they are. `load_keys()` keeps returning a plain set, so tests that call it directly
+  do not change.
+* Suggestion 1: accepted. The summary failure test goes through `handle_poll()` with a nonempty
+  poll. For the summary, `rows_written` counts this snapshot's selected rows that are on disk
+  after `append()` (newly written plus already present), so a replay after a failed summary save
+  does not undercount. The poll line still prints rows newly written.
+* Suggestion 2: accepted. Gaps use `polled_at` (UTC, as written), converted with
+  `zoneinfo.ZoneInfo("America/Toronto")`; the day is the file's date, which already follows
+  Guelph time (D14). Same method as the 2026-12-22 check.
+* Suggestion 3: accepted. `test_coverage_check` also covers a missing log file (the day does not
+  count and its route set is unknown, so it neither starts nor ends a period), an explicit
+  `--feed-change` date, and two consecutive different route sets (the new period starts on the
+  first changed day).
+* Expected tests: 13 PASS (10 existing, adapted at call sites only, plus 3 new).
+* Round 1 of 2. Waiting for Rajin's decision before any P2 code is written.
