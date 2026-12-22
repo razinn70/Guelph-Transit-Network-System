@@ -44,3 +44,8 @@ Next: Claude, P2 after Rajin approves; redeploy before Winter service starts.
 Did: P2 per Rajin's approval: both D12 logger fixes with tests; `check_coverage.py` (FR04.2, D16 note "4 of 5 weekdays" rule, approved by Rajin); D15 note 2 (user `r`); D17 (round 3 exception). Codex diff reviews: round 1 and 2 APPROVE WITH CHANGES, blockers fixed; round 3 APPROVE.
 Result: 13 tests pass. Checker on Fall logs, read only on the server: 15 weekdays Nov 23 to Dec 11, break at Dec 14, same as D16. Committed, pushed, redeployed to `jinn-vps`.
 Next: Rajin, Winter static feed and stage 03 downloads; then Claude, stage 03.
+
+## 2026-12-22 | Claude | PRD v1.2, stage 04
+Did: recorded Rajin's stop of both loggers (D18, reason: Fall data is enough for scope; checked read only: inactive and disabled since 15:03). PRD v1.2: FR04.2 is 15 weekdays Nov 23 to Dec 11; FR05.4 holdout A = Nov 23 to Dec 4, B = Dec 7 to Dec 11; SM4 and M5 follow. STATE.md, stage 04 CONTEXT.md and logging_notes.md updated.
+Result: tests pass. Docs only, no Codex review (scope change decided by Rajin).
+Next: Rajin, a static feed covering Nov 23 to Dec 11, plus stage 03 downloads.

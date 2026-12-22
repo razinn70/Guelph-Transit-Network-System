@@ -49,3 +49,12 @@ Notes:
 Result (D16): FR04.2 is **not met** in Fall. One service period, Nov 23 to Dec 11, gives
 15 weekdays (14 without Nov 30). Dec 14 to 18 is a separate reduced block of 5 weekdays. The
 Winter term is the FR04.2 period. Fall logs are kept as a second period (FR05.4, SM4).
+
+
+## 2026-12-22: logging ended (D18)
+Rajin stopped and disabled both loggers on jinn-vps on 2026-12-22 (last rows written 15:02,
+services stopped 15:03). Logs cover 2026-11-21 to 2026-12-22, about 4.9 GB, all on the server.
+FR04.2 is now 15 weekdays in one service period, 2026-11-23 to 2026-12-11 (period 1 under the
+D16 rule, confirmed by `check_coverage.py`). Flagged days: 2026-11-30 (routes 3007 to 3010
+absent) and 2026-12-08 (vehicle gap 14:19 to 15:50). Shortfall against the original target:
+5 weekdays (15 of 20). FR05.4 holdout: A = 2026-11-23 to 2026-12-04, B = 2026-12-07 to 2026-12-11.

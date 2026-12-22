@@ -64,7 +64,10 @@ Trip updates: about 2 rows for each of about 250 trips per poll, on the order of
 roughly 75 MB a day. Raw feed copies: about 0.3 MB each, 4 an hour, roughly 22 MB a day.
 
 ## Server (D14)
-Both loggers run on `jinn-vps` as systemd services `gt-vehicles` and `gt-trip_updates`
+**Logging ended 2026-12-22 (D18):** both services are stopped and disabled. The logs from
+2026-11-21 to 2026-12-22 stay on the server; treat them as read only.
+
+Both loggers ran on `jinn-vps` as systemd services `gt-vehicles` and `gt-trip_updates`
 (started 2026-11-21), in `/root/guelph-transit`. Server timezone is America/Toronto. Logs are
 on the server in `/root/guelph-transit/stages/04_realtime/output/logs/`, not on the laptop.
 Follow the server rules in `CLAUDE.md`. Run these from the workspace root in PowerShell.
@@ -80,7 +83,7 @@ no buses report.
 **Count FR04.2** (read only, prints only; D16 and its note): weekdays logged per service period,
 gaps over 30 min between 06:00 and 23:00 local, and period breaks when regular routes stop.
 ```powershell
-ssh jinn-vps "cd /root/guelph-transit && python3 stages/04_realtime/scripts/check_coverage.py --start 2027-01-04 --end 2027-01-29"
+ssh jinn-vps "cd /root/guelph-transit && python3 stages/04_realtime/scripts/check_coverage.py --start 2026-11-23 --end 2026-12-11"
 ```
 Add `--feed-change YYYY-MM-DD` when a new static feed starts. Today's date shows a gap to 23:00
 because the day is not over. Write the counts into `references/logging_notes.md`.

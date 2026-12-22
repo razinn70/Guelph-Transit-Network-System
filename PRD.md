@@ -5,8 +5,8 @@
 | Owner | Rajin Uddin (B.Comp. Computer Science, University of Guelph) |
 | Faculty advisor | Dr. Luiza Antonie, CIS*4020 (invited, reply pending) |
 | Builder | Rajin, with Claude as coding assistant |
-| PRD version | 1.1, 2026-11-21 (FR04.4 added, D9) |
-| Status | Stages 01 to 04 coded and tested on fixture data. Not yet run on real data |
+| PRD version | 1.2, 2026-12-22 (FR04.2, FR05.4, SM4, M5 changed: logging ended, Fall data only, D18). 1.1, 2026-11-21 (FR04.4 added, D9) |
+| Status | Stages 01 and 02 ran on real data. Realtime logging ended 2026-12-22 (D18); see `STATE.md` |
 | Inspiration | YYC Bus Audit by Blessing Udor (City of Calgary). Not Rajin's work. Always credit it |
 
 This file says **what** the project must deliver and **how we know it is done**.
@@ -36,7 +36,7 @@ Produce an open, reproducible analysis that answers:
 | SM1 | Pipeline runs end to end from a fresh clone with one command per stage | 100% of stages 01 to 07 |
 | SM2 | Every reported saving has a low, central and high value | 100% of numbers in stage 06 output |
 | SM3 | Every conversion factor has a cited source | 0 rows marked "Needs source" in `assumptions.md` |
-| SM4 | Results are stable: routes flagged on one service period are tested on the next | Overlap rate reported, whatever it is |
+| SM4 | Results are stable: routes flagged on holdout period A are tested on period B (FR05.4) | Overlap rate reported, whatever it is |
 | SM5 | Faculty advisor has reviewed the method in `stages/05_optimize/CONTEXT.md` | Yes, before stage 05 runs |
 | SM6 | Results shared with the City of Guelph | Report sent by 2027-03-31 |
 
@@ -102,7 +102,7 @@ and Rajin has reviewed it. Stage folders own the details. These are the contract
 | ID | Requirement | Acceptance test |
 |---|---|---|
 | FR04.1 | Log vehicle positions every 30 s, skipping duplicate snapshots | Daily CSV in `output/logs/`. No two rows share both `feed_timestamp` and `vehicle_id` |
-| FR04.2 | At least 20 weekdays of logs in one service period | Count of distinct weekday dates logged, written in `references/logging_notes.md` |
+| FR04.2 | 15 weekdays of logs in one service period: Fall 2026, 2026-11-23 to 2026-12-11 (period 1 under the D16 rule). Lowered from 20 because logging ended on 2026-12-22 (D18) | `check_coverage.py --start 2026-11-23 --end 2026-12-11` reports one period of 15 weekdays. The count, the flagged days and the shortfall against the original 20 are written in `references/logging_notes.md`. FR04.3 reports the number of observations behind each route and hour |
 | FR04.3 | Lateness per route and hour | `route_reliability.csv` with median and 90th percentile lateness per route and hour |
 | FR04.4 | Log trip updates every 30 s: for each trip with a vehicle, the last passed stop and the next stop, chosen by time against the feed timestamp | Daily `trip_updates_YYYYMMDD.csv`, at most 2 rows per trip per poll, no duplicate (`trip_id`, `stop_sequence`, `feed_timestamp`) rows, including across restarts |
 
@@ -112,7 +112,7 @@ and Rajin has reviewed it. Stage folders own the details. These are the contract
 | FR05.1 | Rules for "can be improved" written **before** the analysis runs | Rules section of `stages/05_optimize/CONTEXT.md` is dated and committed before `candidates.csv` first exists (check git log) |
 | FR05.2 | Each candidate route gets a rule, km saved low, central and high | `candidates.csv` has those columns, with no blanks |
 | FR05.3 | Coverage constraint | No proposed change leaves a currently served stop without service within 400 m. A check script asserts this |
-| FR05.4 | Holdout validation | Rules set on period A, applied to period B. Overlap of flagged routes reported in `method.md` |
+| FR05.4 | Holdout validation within Fall 2026 (D18): period A is 2026-11-23 to 2026-12-04 (10 weekdays), period B is 2026-12-07 to 2026-12-11 (5 weekdays) | Rules set on A only, and committed before any result on B exists (check git log). Overlap of flagged routes between A and B reported in `method.md`. Optional extra check: schedule based rules rerun on a later archived static feed |
 
 ### Stage 06 Impact
 | ID | Requirement | Acceptance test |
@@ -153,7 +153,7 @@ and Rajin has reviewed it. Stage folders own the details. These are the contract
 | M2 | Logger running continuously | 2026-11-24 | FR01.3 |
 | M3 | Email sent to Dr. Antonie | 2026-11-24 | M1 (to have real numbers ready) |
 | M4 | Advisor meeting held, rules for stage 05 locked | 2026-12-11 | M3 |
-| M5 | 20 weekdays of logs in one period | 2027-01-31 | M2 (Fall period ends at the holidays, so likely Winter term) |
+| M5 | 15 weekdays of logs in one period (FR04.2, D18) | 2026-12-11, met with the Fall logs | M2 (logging ended 2026-12-22, D18) |
 | M6 | Stages 05 and 06 complete | 2027-02-28 | M4, M5 |
 | M7 | Map and report shared with the City | 2027-03-31 | M6 |
 | M8 | Final write up | 2027-04-30 | M7 |
@@ -210,7 +210,7 @@ an edit here, and a version bump in the header table.
 | Risk | Likelihood | Effect | Mitigation |
 |---|---|---|---|
 | Realtime URLs wrong or change | Medium | No reliability data | FR01.3 checks on day one. Mobility Database and Transitland list current URLs |
-| Logger gaps (laptop sleeps, network) | High | Fewer usable days | Run on SoCS server if allowed. Log gaps in notes. Need 20 days, not 20 perfect days |
+| Logger gaps (laptop sleeps, network) | High | Fewer usable days | Run on SoCS server if allowed. Log gaps in notes. Need the FR04.2 days, not perfect days |
 | No route level ridership | High | Demand is a proxy | Label every result as proxy based. City data request (FR08.2) |
 | Advisor says no or no reply | Medium | Weaker method review | Follow up after 7 to 10 days. Ask a second faculty member if needed |
 | Schedule change mid logging | Certain at term boundaries | Logs and GTFS mismatch | Store the GTFS feed for each period. Match logs only to their own period |
