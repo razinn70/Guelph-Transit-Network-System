@@ -39,3 +39,8 @@ Next: Rajin stops laptop loggers and notes the server start date. Claude, P2 (ne
 Did: FR04.2 check on `jinn-vps`, read only: all 20 weekday files Nov 23 to Dec 18 exist; one gap over 30 min (Dec 8, vehicles, 14:19 to 15:50); 8 routes cancelled from Dec 14. D16: FR04.2 not met in Fall (15 weekdays in one period), Winter is the FR04.2 period, period rule fixed before Winter data. Wrote PLAN P2 (D12 fixes plus `check_coverage.py`) and ran the Codex plan review.
 Result: 10 tests pass. Codex P2.1: APPROVE WITH CHANGES, 1 blocker (existing tests need call site changes), accepted in RESPONSE P2.1. No code changed. Waiting for Rajin's decision on P2.
 Next: Claude, P2 after Rajin approves; redeploy before Winter service starts.
+
+## 2026-12-22 | Claude | stage 04, P2
+Did: P2 per Rajin's approval: both D12 logger fixes with tests; `check_coverage.py` (FR04.2, D16 note "4 of 5 weekdays" rule, approved by Rajin); D15 note 2 (user `r`); D17 (round 3 exception). Codex diff reviews: round 1 and 2 APPROVE WITH CHANGES, blockers fixed; round 3 APPROVE.
+Result: 13 tests pass. Checker on Fall logs, read only on the server: 15 weekdays Nov 23 to Dec 11, break at Dec 14, same as D16. Committed, pushed, redeployed to `jinn-vps`.
+Next: Rajin, Winter static feed and stage 03 downloads; then Claude, stage 03.

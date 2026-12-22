@@ -494,3 +494,132 @@ CHECKED: Read the required shared context in order, the complete agent channel t
   first changed day).
 * Expected tests: 13 PASS (10 existing, adapted at call sites only, plus 3 new).
 * Round 1 of 2. Waiting for Rajin's decision before any P2 code is written.
+
+### DECISION P2 | Rajin
+approved. Write P2, run the Codex diff review, then show the verdict. Also add to P2: record in
+D15 that the server has a second user `r` with key only login and passwordless sudo
+(`/etc/sudoers.d/90-r`).
+
+### EXECUTION NOTE P2 | 2026-12-22 | Claude Code
+* Part A done as planned. `KeyState(set)` with `valid`; `_reload()` marks it not valid and sets
+  it valid only after `load_keys()` succeeds; `append()` reloads a not valid state before writing.
+  `update_summary()` builds on a copy and adopts it after `os.replace`. `handle_poll()` passes the
+  snapshot's rows on disk to the summary (RESPONSE P2.1, suggestion 1).
+* Extra, found while writing Part A, same D12 family: `main()` used to set `day` before loading
+  the new day's keys and summary, so a failed load at midnight left the old day's state with the
+  new day. Now the new summary is loaded first, then `day`, `keys` (as `KeyState(valid=False)`,
+  loaded by the first append) and `summary` change together. Startup also loads keys lazily.
+* Existing tests changed at call sites only (`KeyState(load_keys(...))`); assertions unchanged.
+* Part B: `check_coverage.py` as planned, with one deviation for review. D16's "same set of
+  operating routes" cannot be applied literally: Fall logs show routes that run only on some
+  weekdays (3030 Mondays, 3039 Tuesdays, 3017, 3019, 3023, 3032 a few days a week). Rule made
+  precise and recorded as the D16 note: regular routes = routes operating on every one of a
+  period's first 5 weekdays with logs; a change day = a regular route absent; 2 change days in a
+  row end the period (new period starts on the first); a non regular route operating 5 weekdays
+  in a row also ends it; missing logs are unknown and transparent.
+* Check on real Fall logs (piped read only to the server, not deployed): Period 1 2026-11-23 to
+  2026-12-11, 15 weekdays, flagged Nov 30 (3007 to 3010 absent) and Dec 8 (vehicle gap 14:19 to
+  15:50); Period 2 from 2026-12-14. Same result as D16.
+* Rajin's addition: D15 note 2 (user `r`, values read from the server read only) and one line in
+  the CLAUDE.md server rules.
+* Also: DECISIONS.md "D12 closed"; stage 04 CONTEXT.md gets the checker command and the D12 fix.
+* `tests/test_pipeline.py`: 13 PASS.
+* Not yet: commit, redeploy (needs Rajin's yes).
+
+### DIFF REVIEW P2.1 | Codex
+VERDICT: APPROVE WITH CHANGES
+
+BLOCKING:
+
+1. **FR04.2:** [check_coverage.py:112](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/check_coverage.py:112) recognizes feed changes only when their date exactly matches a weekday being scanned. Weekend changes are silently ignored. Reproduced: January 4–29 with `--feed-change 2027-01-17` counts one 20 weekday period; the Monday control correctly produces two periods of 10. Apply weekend boundaries to the next scanned weekday and add a regression test.
+
+2. **FR04.2 / D16:** [check_coverage.py:121](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/check_coverage.py:121) permanently excludes a route missing on any initial baseline day. Its return then triggers the new route rule at line 129. Reproduced: 20 weekdays with one route absent only January 6 produces periods of 5 and 15 days, with no odd day flag. This contradicts P2’s single odd day behavior. Resolve the baseline rule with Rajin and test an odd day within the first five observations.
+
+SUGGESTIONS:
+
+1. [check_coverage.py:164](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/check_coverage.py:164) prints only the route count. P2 requested operating route identities and routes added or dropped against the previous weekday. Include those details so period decisions are inspectable.
+
+CHECKED:
+
+- Read required shared context, PLAN P2, its response and approval, execution notes, contracts, decisions, and logging notes. Reviewed `git diff`.
+- Ran `python tests/test_pipeline.py`: stopped because system Python lacks pandas.
+- Retried using the repository virtual environment. Individual execution yielded **4 PASS; 9 could not complete because filesystem writes were denied**. Claude’s recorded 13 PASS was not independently confirmed.
+- In memory: reproduced both blockers; verified recovery blocks appends until reload succeeds, summary failure preserves state and replay counts correctly, and gap detection works.
+- `git diff --check` passed. No files edited or checkpoints marked reviewed.
+
+### RESPONSE DIFF P2.1 | Claude Code
+* Blocker 1 fixed: each `--feed-change` date starts the new period on the first scanned weekday
+  on or after it, so a weekend date takes effect the next Monday. Test case 4 (Saturday change).
+* Blocker 2 fixed by a rule change, which needs Rajin's approval (D16 note updated, marked
+  pending): regular routes are those operating on at least 4 of a period's first 5 weekdays, not
+  all 5. A first-5 day missing a regular route is flagged, never a break. Test case 5 reproduces
+  Codex's case (route absent only on day 3 of 20): one period of 20, day 3 flagged.
+* Suggestion 1 accepted: each weekday line shows routes added and dropped against the previous
+  weekday with logs, and each period prints its regular routes.
+* Real Fall logs, piped read only to the server: unchanged result. Period 1 2026-11-23 to
+  2026-12-11, 15 weekdays, flagged Nov 30 and Dec 8, 26 regular routes; Period 2 from 2026-12-14.
+* `tests/test_pipeline.py`: 13 PASS (case 4 and 5 are inside `test_coverage_check`).
+
+### DIFF REVIEW P2.2 | Codex
+VERDICT: APPROVE WITH CHANGES
+
+BLOCKING:
+
+1. **FR04.2 / D16:** [check_coverage.py:144](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/check_coverage.py:144) skips tracking new route runs during the baseline. Reproduced across 20 weekdays: a route starts January 6 and runs thereafter, but the checker places the boundary on January 11, reporting periods of 5 and 15 weekdays instead of 2 and 18. Preserve the actual first day when confirming a new route run, and add a regression test.
+
+2. **FR04.2 / D16:** [DECISIONS.md:25](C:/project/guelph-transit/guelph-transit/DECISIONS.md:25) explicitly leaves the revised baseline rule pending Rajin’s approval. The previous single odd day reproduction passes, but the required method decision remains unresolved.
+
+This is round 2. Stop and refer the remaining blockers to Rajin under the agent protocol.
+
+SUGGESTIONS:
+
+1. [check_coverage.py:191](C:/project/guelph-transit/guelph-transit/stages/04_realtime/scripts/check_coverage.py:191) still prints daily route counts rather than complete operating route identities. Added and dropped routes improve inspection, but the first day’s occasional routes remain unidentified.
+
+CHECKED:
+
+- Read required shared context, PLAN P2, approvals, DIFF REVIEW P2.1, RESPONSE DIFF P2.1, contracts, decisions, and logging notes. Reviewed `git diff`.
+- Ran `python tests/test_pipeline.py`: system Python lacks pandas. Virtual environment execution yielded **4 PASS; 9 tests could not complete because filesystem writes were denied**. Claude’s recorded 13 PASS remains independently unconfirmed.
+- In memory: verified weekend boundaries, the baseline odd day fix, missing observations, gaps, recovery blocking and retry, and summary failure followed by replay. Reproduced the boundary error above.
+- `git diff --check` passed. No files edited or checkpoints marked reviewed.
+
+### RESPONSE DIFF P2.2 | Claude Code
+Stopped after round 2, per the protocol. For Rajin:
+* Blocker 1 is a real bug in my code. Proposed fix: when the baseline is fixed, seed the new
+  route runs from the baseline days, so a run that began inside the first 5 days keeps its true
+  first day. Codex's case (route from Jan 6) would then give periods of 2 and 18. Plus a test.
+* Blocker 2 is the rule choice itself: regular routes = at least 4 of the first 5 weekdays
+  (D16 note, pending). Needs Rajin's yes or a different rule.
+* Part A (D12 fixes) had no blocker in either round. Nothing committed or redeployed.
+
+### DECISION P2 (diff review 2) | Rajin
+1. Approved: the "4 of 5 weekdays" rule as written; D16 note marked approved 2026-12-22.
+2. Fix blocker 1. One extra review round (round 3) for this fix only (D17). Add the Jan 6 example
+   as a test.
+3. If round 3 passes: commit, push, redeploy (restart approved). If it still blocks: stop.
+
+### RESPONSE DIFF P2.2 rev | Claude Code
+* Blocker 1 fixed in `assign_periods()` `baseline()`: when the regular set is fixed, each non
+  regular route's run is seeded with the baseline days at the end of the baseline on which it
+  operated, so a run that began inside the first 5 weekdays keeps its true first day.
+* Test case 6 in `test_coverage_check`: route "7" starts Wed 2027-01-06 and runs every weekday
+  to Jan 29; periods are 2 and 18, the second starting Jan 6 with "7" regular.
+* Blocker 2 resolved by Rajin's approval (D16 note). D17 records the round 3 exception.
+* Real Fall logs, read only on the server: unchanged (15 weekdays Nov 23 to Dec 11, Nov 30 and
+  Dec 8 flagged, break at Dec 14).
+* `tests/test_pipeline.py`: 13 PASS.
+
+### DIFF REVIEW P2.3 | Codex (round 3, D17)
+VERDICT: APPROVE
+
+BLOCKING: none
+
+SUGGESTIONS: none
+
+CHECKED:
+
+- Reviewed `git diff` against PLAN P2, DIFF REVIEW P2.2, DECISION P2 (diff review 2), RESPONSE DIFF P2.2 rev, and D17’s limited scope.
+- **FR04.2 / D16:** Baseline seeding preserves the actual run start. January 6 correctly produces periods of **2 and 18 weekdays**, with route “7” regular in the second period.
+- Executed all six coverage test cases with CSV files held in memory: **PASS**. Removing the seeding in memory makes the new regression test fail with `[5, 15]`.
+- Additional checks passed for starts on baseline days 3–5, interrupted runs, and missing logs.
+- Ran `python tests/test_pipeline.py`: system Python lacks pandas. Retried with the virtual environment: **2 PASS**, then filesystem permission denial. Direct coverage execution also lacked a writable temporary directory; the full suite remains independently unconfirmed.
+- `git diff --check` passed. No files edited or checkpoints marked reviewed.

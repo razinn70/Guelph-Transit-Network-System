@@ -22,7 +22,9 @@ not verified arrival evidence.
 
 No duplicate (trip_id, stop_sequence, feed_timestamp) rows in a day's file, even across
 restarts or a crash part way through a write: on start the file is cut back to its last
-complete line, and its keys are loaded before anything new is written.
+complete line, and its keys are loaded before anything new is written. If a write fails and
+the keys cannot be reloaded either, nothing more is written until a reload succeeds (D12, P2).
+The daily summary is changed in memory only after its file is saved (D12, P2).
 
 The untouched feed is saved once per 15 minute slot to `output/logs/raw_pb/` (never edited,
 never overwritten), so any parsing choice can be redone later.
@@ -216,6 +218,27 @@ def repair_tail(path: Path) -> None:
             f.truncate(data.rfind(b"\n") + 1)  # rfind -1 gives 0: empty file
 
 
+class KeyState(set):
+    """The keys already in today's file, plus whether they are known to match the file.
+
+    `valid` is False before the first load and after a failed write whose recovery also
+    failed. `append()` reloads a not valid state from disk before writing anything.
+    """
+
+    def __init__(self, keys=(), valid: bool = True):
+        super().__init__(keys)
+        self.valid = valid
+
+
+def _reload(keys: KeyState, path: Path) -> None:
+    """Replace `keys` with what is on disk. On failure `keys` stays not valid and this raises."""
+    keys.valid = False
+    fresh = load_keys(path)
+    keys.clear()
+    keys.update(fresh)
+    keys.valid = True
+
+
 def load_keys(path: Path) -> set:
     """Repair the file's tail, then return the keys of every complete row already in it."""
     repair_tail(path)
@@ -228,14 +251,18 @@ def load_keys(path: Path) -> set:
     return keys
 
 
-def append(rows: list[dict], folder: Path, keys: set, day: str | None = None) -> tuple[Path, int]:
+def append(rows: list[dict], folder: Path, keys: KeyState,
+           day: str | None = None) -> tuple[Path, int]:
     """Append rows whose key is new, in one write. Updates `keys` in place.
 
     Keys are added only after the write is flushed to disk. If the write fails part way, the
     file's tail is repaired and `keys` is reloaded from what is actually on disk, so a retry
-    writes exactly the rows that are missing.
+    writes exactly the rows that are missing. If that reload fails too, `keys` is marked not
+    valid, and every later call reloads first and writes nothing until the reload succeeds.
     """
     path = day_path(folder, day or datetime.now().strftime("%Y%m%d"))
+    if not keys.valid:
+        _reload(keys, path)  # raises, writing nothing, while the file cannot be read
     fresh, seen = [], set()
     for r in rows:
         k = key_of(r)
@@ -255,8 +282,7 @@ def append(rows: list[dict], folder: Path, keys: set, day: str | None = None) ->
             f.flush()
             os.fsync(f.fileno())
     except BaseException:
-        keys.clear()
-        keys.update(load_keys(path))  # repairs the tail, then reads back what persisted
+        _reload(keys, path)  # repairs the tail, then reads back what persisted
         raise
     keys.update(seen)
     return path, len(fresh)
@@ -280,17 +306,23 @@ def update_summary(summary: dict, folder: Path, stats: dict, written: int) -> No
 
     Records the snapshot's feed timestamp, so a replay of the same snapshot after a restart is
     recognised (see handle_poll) and not counted twice.
+
+    The new totals are built on a copy and adopted only after the file is saved, so a failed
+    save leaves `summary` as it was and a replay of the snapshot is still counted (D12, P2).
     """
-    summary["polls_counted"] += 1
-    summary["last_feed_timestamp"] = int(stats.get("feed_timestamp", 0))
-    summary["rows_written"] += written
+    new = dict(summary)
+    new["polls_counted"] += 1
+    new["last_feed_timestamp"] = int(stats.get("feed_timestamp", 0))
+    new["rows_written"] += written
     for k in COUNTERS:
-        summary[k] += stats.get(k, 0)
-    summary["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    path = summary_path(folder, summary["date"])
+        new[k] += stats.get(k, 0)
+    new["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    path = summary_path(folder, new["date"])
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(summary, indent=2))
+    tmp.write_text(json.dumps(new, indent=2))
     os.replace(tmp, path)
+    summary.clear()
+    summary.update(new)
 
 
 def save_raw(content: bytes, folder: Path, now: datetime | None = None) -> Path | None:
@@ -306,12 +338,14 @@ def save_raw(content: bytes, folder: Path, now: datetime | None = None) -> Path 
     return path
 
 
-def handle_poll(content: bytes, polled_at: str, folder: Path, keys: set, summary: dict,
+def handle_poll(content: bytes, polled_at: str, folder: Path, keys: KeyState, summary: dict,
                 last_ts: int | None, day: str) -> tuple[str | None, int]:
     """Parse, write and count one fetched feed. Returns (poll line or None, feed timestamp).
 
     Duplicates are recognised by the feed header timestamp, not by the rows, so a new snapshot
-    with no usable stops still has its collisions and skips counted.
+    with no usable stops still has its collisions and skips counted. The summary counts the
+    snapshot's rows that are on disk after the write (new plus already present), so a replay
+    after a failed summary save does not undercount; the poll line shows rows newly written.
     """
     stats: dict = {}
     rows = parse(content, polled_at, stats)
@@ -320,7 +354,8 @@ def handle_poll(content: bytes, polled_at: str, folder: Path, keys: set, summary
         return None, ts
     path, written = append(rows, folder, keys, day)
     if ts > summary.get("last_feed_timestamp", 0):  # not a replay after a restart
-        update_summary(summary, folder, stats, written)
+        on_disk = len({key_of(r) for r in rows})  # append() succeeded, so all are on disk
+        update_summary(summary, folder, stats, on_disk)
     extra = "".join(f", {stats[k]} {label} skipped" for k, label in
                     [("no_stop_sequence", "stops without stop_sequence"),
                      ("no_trip_id", "trips without any trip id")] if stats.get(k))
@@ -343,7 +378,7 @@ def main() -> None:
     folder = stage_output("04", "logs")
     raw_folder = stage_output("04", "logs", "raw_pb")
     day = datetime.now().strftime("%Y%m%d")
-    keys = load_keys(day_path(folder, day))
+    keys = KeyState(valid=False)  # loaded by the first append()
     summary = load_summary(folder, day)
     n, last_ts = 0, None
     while True:
@@ -351,8 +386,8 @@ def main() -> None:
         try:
             today = datetime.now().strftime("%Y%m%d")
             if today != day:
-                day = today
-                keys, summary = load_keys(day_path(folder, day)), load_summary(folder, day)
+                new_summary = load_summary(folder, today)  # if this fails, keep the old day
+                day, keys, summary = today, KeyState(valid=False), new_summary
             r = requests.get(args.url, timeout=20)
             r.raise_for_status()
             raw = save_raw(r.content, raw_folder)

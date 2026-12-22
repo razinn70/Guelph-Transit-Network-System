@@ -176,7 +176,7 @@ def test_trip_update_no_duplicates_across_restart():
     import csv
     import tempfile
 
-    from log_trip_updates import FIELDS, append, day_path, key_of, load_keys, parse
+    from log_trip_updates import FIELDS, KeyState, append, day_path, key_of, load_keys, parse
 
     folder = Path(tempfile.mkdtemp(prefix="gt_tu_"))
     day = "20261121"
@@ -184,15 +184,15 @@ def test_trip_update_no_duplicates_across_restart():
     poll1 = parse(_trip_update_feed(1000), "t1")
     poll2 = parse(_trip_update_feed(1030), "t2")
 
-    keys = load_keys(path)
+    keys = KeyState(load_keys(path))
     append(poll1, folder, keys, day)
     append(poll1, folder, keys, day)                       # same poll twice in one run
-    keys = load_keys(path)                                 # clean restart
+    keys = KeyState(load_keys(path))                       # clean restart
     append(poll1, folder, keys, day)
     # Crash part way through a row of poll 2: the key columns are on disk, the rest is not.
     with open(path, "a", newline="") as f:
         f.write("t2,1030,A,A,trip,0,,99,,,bus_1,,last_passed,2,S")
-    keys = load_keys(path)                                 # restart repairs the tail
+    keys = KeyState(load_keys(path))                       # restart repairs the tail
     append(poll2, folder, keys, day)                       # replay poll 2
     append(poll2, folder, keys, day)
 
@@ -248,7 +248,7 @@ def test_trip_update_write_failure_then_retry():
 
     # Case 1: nothing reaches the disk.
     folder = Path(tempfile.mkdtemp(prefix="gt_fail1_"))
-    keys = ltu.load_keys(ltu.day_path(folder, "20261121"))
+    keys = ltu.KeyState(ltu.load_keys(ltu.day_path(folder, "20261121")))
     with mock.patch("builtins.open", failing_append_open):
         try:
             ltu.append(poll, folder, keys, "20261121")
@@ -261,7 +261,7 @@ def test_trip_update_write_failure_then_retry():
 
     # Case 2: the rows reach the disk but the flush to disk reports an error.
     folder = Path(tempfile.mkdtemp(prefix="gt_fail2_"))
-    keys = ltu.load_keys(ltu.day_path(folder, "20261121"))
+    keys = ltu.KeyState(ltu.load_keys(ltu.day_path(folder, "20261121")))
     with mock.patch.object(ltu.os, "fsync", side_effect=OSError("io error")):
         try:
             ltu.append(poll, folder, keys, "20261121")
@@ -303,7 +303,7 @@ def test_trip_update_empty_poll_still_counted():
 
     folder = Path(tempfile.mkdtemp(prefix="gt_empty_"))
     day = "20261121"
-    keys, summary = ltu.load_keys(ltu.day_path(folder, day)), ltu.load_summary(folder, day)
+    keys, summary = ltu.KeyState(ltu.load_keys(ltu.day_path(folder, day))), ltu.load_summary(folder, day)
     line, ts = ltu.handle_poll(content, "t1", folder, keys, summary, None, day)
     assert line is not None and "1 collisions" in line and ts == 2000
     s = ltu.load_summary(folder, day)
@@ -312,9 +312,181 @@ def test_trip_update_empty_poll_still_counted():
     # Same snapshot again in the same run: skipped.
     assert ltu.handle_poll(content, "t2", folder, keys, summary, ts, day)[0] is None
     # Restart, then the same snapshot is fetched again: written nowhere, not recounted.
-    keys, summary = ltu.load_keys(ltu.day_path(folder, day)), ltu.load_summary(folder, day)
+    keys, summary = ltu.KeyState(ltu.load_keys(ltu.day_path(folder, day))), ltu.load_summary(folder, day)
     ltu.handle_poll(content, "t3", folder, keys, summary, None, day)
     assert ltu.load_summary(folder, day)["polls_counted"] == 1
+
+
+def test_trip_update_recovery_failure_blocks_writes():
+    """D12 fix 1: if the write and the key reload both fail, nothing is written until a reload works."""
+    import tempfile
+    from unittest import mock
+
+    import log_trip_updates as ltu
+
+    poll1 = ltu.parse(_trip_update_feed(1000), "t1")
+    poll2 = ltu.parse(_trip_update_feed(1030), "t2")
+    folder = Path(tempfile.mkdtemp(prefix="gt_recov_"))
+    day = "20261121"
+    path = ltu.day_path(folder, day)
+    keys = ltu.KeyState(ltu.load_keys(path))
+    # Rows reach the disk, the flush reports an error, and the recovery reload fails too.
+    with mock.patch.object(ltu.os, "fsync", side_effect=OSError("io error")), \
+            mock.patch.object(ltu, "load_keys", side_effect=OSError("read error")):
+        try:
+            ltu.append(poll1, folder, keys, day)
+            raise AssertionError("expected the write to fail")
+        except OSError:
+            pass
+    assert not keys.valid
+    size = path.stat().st_size
+    # While the file still cannot be read, the next poll writes nothing and raises.
+    with mock.patch.object(ltu, "load_keys", side_effect=OSError("read error")):
+        try:
+            ltu.append(poll1, folder, keys, day)
+            raise AssertionError("expected the reload to fail")
+        except OSError:
+            pass
+    assert path.stat().st_size == size and not keys.valid
+    # Once the reload works, the retry writes only what is missing: nothing for poll 1.
+    assert ltu.append(poll1, folder, keys, day)[1] == 0 and keys.valid
+    assert ltu.append(poll2, folder, keys, day)[1] == len(poll2)
+    got = pd.read_csv(path, dtype=str)
+    assert len(got) == len(poll1) + len(poll2) and not got.duplicated(list(ltu.KEY)).any()
+
+
+def test_trip_update_summary_save_failure_then_replay():
+    """D12 fix 2: a failed summary save leaves the summary unchanged; the replay counts once."""
+    import tempfile
+    from unittest import mock
+
+    import log_trip_updates as ltu
+
+    content = _trip_update_feed(1000)
+    n_rows = len(ltu.parse(content, "t0"))
+    folder = Path(tempfile.mkdtemp(prefix="gt_sumfail_"))
+    day = "20261121"
+    keys, summary = ltu.KeyState(valid=False), ltu.load_summary(folder, day)
+    before = dict(summary)
+    with mock.patch.object(ltu.os, "replace", side_effect=OSError("disk full")):
+        try:
+            ltu.handle_poll(content, "t1", folder, keys, summary, None, day)
+            raise AssertionError("expected the summary save to fail")
+        except OSError:
+            pass
+    assert summary == before                               # nothing adopted in memory
+    # The main loop did not record the timestamp, so the same snapshot is handled again.
+    line, ts = ltu.handle_poll(content, "t2", folder, keys, summary, None, day)
+    assert line.split()[1] == "0" and ts == 1000           # rows already on disk
+    s = ltu.load_summary(folder, day)
+    assert (s["polls_counted"], s["rows_written"], s["last_feed_timestamp"]) == (1, n_rows, 1000)
+    assert s["collisions"] == 2                            # diagnostics kept
+    # Restart and replay again: still counted once.
+    keys, summary = ltu.KeyState(valid=False), ltu.load_summary(folder, day)
+    ltu.handle_poll(content, "t3", folder, keys, summary, None, day)
+    assert ltu.load_summary(folder, day)["polls_counted"] == 1
+
+
+def test_coverage_check():
+    """FR04.2, D16: gaps, single odd days, missing logs, feed changes and period breaks."""
+    import csv
+    import tempfile
+    from datetime import date, datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    import check_coverage as cc
+
+    tz = ZoneInfo("America/Toronto")
+    vf = ["polled_at", "feed_timestamp", "vehicle_id", "trip_id", "route_id", "lat", "lon",
+          "bearing", "speed_mps", "stop_id", "current_status", "vehicle_timestamp"]
+
+    def write_day(folder, d, routes, gap=None, skip=()):
+        """Polls every 10 min from 05:00 to 23:50 local, minus an optional gap (local hours)."""
+        t = datetime(d.year, d.month, d.day, 5, tzinfo=tz)
+        polls = []
+        while t.day == d.day:
+            if not (gap and gap[0] <= t.hour + t.minute / 60 < gap[1]):
+                polls.append(t.astimezone(timezone.utc).isoformat(timespec="seconds"))
+            t += timedelta(minutes=10)
+        if "vehicles" not in skip:
+            with open(folder / f"vehicles_{d:%Y%m%d}.csv", "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(vf)
+                for p in polls:
+                    for r in routes:
+                        w.writerow([p, 1, f"bus_{r}", f"T{r}", r] + [""] * 7)
+        if "trip_updates" not in skip:
+            with open(folder / f"trip_updates_{d:%Y%m%d}.csv", "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["polled_at", "feed_timestamp", "trip_id"])
+                for p in polls:
+                    w.writerow([p, 1, "T"])
+
+    def run(folder, start, end, feed_changes=()):
+        days = [cc.scan_day(folder, d) for d in cc.weekdays(start, end)]
+        return days, cc.assign_periods(days, set(feed_changes))
+
+    full, reduced = ["1", "2", "3", "4"], ["1", "2"]
+    # Case 1: 5 regular days (one 60 min gap), one odd day, 3 normal days, then 2 reduced days.
+    folder = Path(tempfile.mkdtemp(prefix="gt_cov1_"))
+    days = cc.weekdays(date(2027, 1, 4), date(2027, 1, 15))  # 10 weekdays
+    sets = [full] * 5 + [reduced] + [full] * 2 + [reduced] * 2
+    for i, (d, r) in enumerate(zip(days, sets)):
+        write_day(folder, d, r + (["9"] if i in (6, 7) else []),  # "9" runs 2 days, no break
+                  gap=(14, 14.75) if i == 2 else None)
+    scanned, periods = run(folder, days[0], days[-1])
+    assert scanned[2]["gaps"]["vehicles"] and scanned[2]["longest"]["vehicles"] == 60  # 13:50 to 14:50
+    assert not scanned[1]["gaps"]["vehicles"] and scanned[1]["longest"]["vehicles"] == 10
+    assert scanned[5]["change"] and scanned[5]["missing"] == ["3", "4"]   # single odd day
+    assert [len(p) for p in periods] == [8, 2]             # break starts on the first changed day
+    assert periods[1][0]["date"] == days[8]
+    assert any("gap over 30 min" in line for line in cc.report(scanned, periods, 30))
+
+    # Case 2: a missing log is not counted and does not interrupt a run of change days.
+    folder = Path(tempfile.mkdtemp(prefix="gt_cov2_"))
+    sets = [full] * 5 + [reduced] + [None] + [reduced] * 3
+    for d, r in zip(days, sets):
+        if r is None:
+            write_day(folder, d, full, skip=("trip_updates",))
+        else:
+            write_day(folder, d, r)
+    scanned, periods = run(folder, days[0], days[-1])
+    assert not scanned[6]["present"] and scanned[6]["routes"] is None
+    assert [len(p) for p in periods] == [5, 5] and periods[1][0]["date"] == days[5]
+    counted = [sum(d["present"] for d in p) for p in periods]
+    assert counted == [5, 4]
+
+    # Case 3: an explicit feed change starts a new period; a new route running 5 days does too.
+    folder = Path(tempfile.mkdtemp(prefix="gt_cov3_"))
+    days = cc.weekdays(date(2027, 1, 4), date(2027, 1, 22))  # 15 weekdays
+    for i, d in enumerate(days):
+        write_day(folder, d, full + (["8"] if i >= 9 else []))
+    _, periods = run(folder, days[0], days[-1], feed_changes=[days[3]])
+    assert [p[0]["date"] for p in periods] == [days[0], days[3], days[9]]
+
+    # Case 4 (Codex P2 diff review 1): a weekend feed change starts the period on Monday.
+    _, periods = run(folder, days[0], days[-1], feed_changes=[date(2027, 1, 9)])  # Saturday
+    assert periods[1][0]["date"] == date(2027, 1, 11)
+
+    # Case 5 (Codex P2 diff review 1): a route absent on one baseline day stays regular; that
+    # day is flagged and its return does not start a new period.
+    folder = Path(tempfile.mkdtemp(prefix="gt_cov5_"))
+    days = cc.weekdays(date(2027, 1, 4), date(2027, 1, 29))  # 20 weekdays
+    for i, d in enumerate(days):
+        write_day(folder, d, reduced if i == 2 else full)
+    scanned, periods = run(folder, days[0], days[-1])
+    assert len(periods) == 1 and len(periods[0]) == 20
+    assert scanned[2]["change"] and scanned[2]["missing"] == ["3", "4"]
+    assert periods[0][0]["regular"] == full
+
+    # Case 6 (Codex P2 diff review 2): a route that starts on Wed Jan 6, inside the baseline,
+    # and runs every day after it, ends the period on Jan 6, not after the baseline.
+    folder = Path(tempfile.mkdtemp(prefix="gt_cov6_"))
+    for i, d in enumerate(days):
+        write_day(folder, d, full + (["7"] if d >= date(2027, 1, 6) else []))
+    _, periods = run(folder, days[0], days[-1])
+    assert [len(p) for p in periods] == [2, 18], [len(p) for p in periods]
+    assert periods[1][0]["date"] == date(2027, 1, 6) and "7" in periods[1][0]["regular"]
 
 
 if __name__ == "__main__":

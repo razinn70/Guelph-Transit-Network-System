@@ -36,6 +36,8 @@ The long loggers run on the server `jinn-vps` (ssh host alias; services `gt-vehi
   `MaxAuthTries 3`, in `/etc/ssh/sshd_config.d/00-hardening.conf`). ufw active: deny incoming,
   allow outgoing, only 22/tcp open. fail2ban active with the `sshd` jail (`jail.local`):
   5 failures in 10 minutes gives a 1 hour ban.
+* Second user `r` (D15 note 2): key login only (password locked), passwordless sudo in
+  `/etc/sudoers.d/90-r`. Never change sudoers without asking Rajin.
 * Never write the server address or login details into committed files; use `jinn-vps`.
 
 ## What this project is

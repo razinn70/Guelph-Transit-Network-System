@@ -24,6 +24,8 @@ Record what buses actually do, so the analysis is not based on the timetable alo
    SKIPPED and NO_DATA stops, stops with no time, and stops with no `stop_sequence` are skipped.
    No duplicate (`trip_id`, `stop_sequence`, `feed_timestamp`) rows, including across restarts:
    on start the file is cut back to its last complete line and its keys are reloaded.
+   If a write fails and the keys cannot be reloaded either, nothing more is written until a
+   reload succeeds; the daily summary changes in memory only after its file is saved (D12, P2).
    **Modified trips (D11).** Guelph publishes detours as GTFS Realtime modified trips, often
    alongside the plain entity for the same trip. Trip id is `trip_properties.trip_id`, then
    `trip_id`, then `modified_trip.affected_trip_id` (`trip_id_source` says which). When several
@@ -74,6 +76,14 @@ ssh jinn-vps "systemctl is-active gt-vehicles gt-trip_updates; journalctl -u gt-
 Both must say `active`, and the newest files must have been written in the last few minutes
 (during service hours). A night gap of roughly 1 am to 6 am is normal: nothing is written when
 no buses report.
+
+**Count FR04.2** (read only, prints only; D16 and its note): weekdays logged per service period,
+gaps over 30 min between 06:00 and 23:00 local, and period breaks when regular routes stop.
+```powershell
+ssh jinn-vps "cd /root/guelph-transit && python3 stages/04_realtime/scripts/check_coverage.py --start 2027-01-04 --end 2027-01-29"
+```
+Add `--feed-change YYYY-MM-DD` when a new static feed starts. Today's date shows a gap to 23:00
+because the day is not over. Write the counts into `references/logging_notes.md`.
 
 **Download** to a separate folder, so laptop logs are never overwritten:
 ```powershell
